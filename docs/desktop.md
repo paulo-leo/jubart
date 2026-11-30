@@ -104,6 +104,43 @@ Reexecutar sobre uma instalação concluída não executa `git pull`, não troca
 
 Se houver falha, o instalador preserva a máquina e os dados para diagnóstico. Não execute `wsl --unregister`, `orb delete`, `docker compose down -v` ou limpeza de volumes como procedimento de reparo. Se a falha ocorreu antes de criar a identificação da máquina ou durante o checkout, revise o ambiente antes de tentar novamente; o instalador não força sua adoção nem apaga uma pasta parcial. Backups e restauração devem ser planejados antes de remover qualquer ambiente.
 
+## Prompt para orientar a instalação com IA
+
+O recurso MCP `infra_read` com `resource="guide"` entrega a Skill e a referência do workspace dessa instalação. A [Skill MCP](../.github/skills/jubart-mcp/SKILL.md) explica os instaladores e separa orientação de execução local. Se o servidor ainda tiver os arquivos antigos, consulte este guia oficial; publicar a documentação não atualiza automaticamente outras instalações.
+
+Copie este prompt para o assistente:
+
+```text
+Consulte infra_read com {"resource":"guide"} e a documentação oficial:
+https://github.com/paulo-leo/jubart/blob/main/docs/desktop.md
+
+Explique como funcionam os instaladores desktop do Jubart, introduzidos na
+versão 1.5.0. No macOS, o requisito é OrbStack instalado e aberto; o instalador
+prepara Ubuntu 24.04 na máquina jubart-dev. No Windows, usa WSL2 e a distro
+dedicada JubartDev. Produção continua exclusivamente em Linux.
+
+No terminal do Mac, na raiz do checkout, apresente primeiro o preflight:
+bash distribution/desktop/install-macos.sh --check
+
+Depois explique a instalação:
+bash distribution/desktop/install-macos.sh
+
+Para Windows, mostre o equivalente PowerShell com -Check e sem -Check,
+usando distribution/desktop/install-windows.ps1. Explique também como
+escolher uma release com --ref/-Ref e configurar o PATH do comando global.
+
+Esclareça que --check não cria a máquina nem instala pacotes e não comprova
+instalação concluída. Docker Engine roda dentro do Ubuntu; Python e Node.js
+da CLI vêm no container. O comando global jubart encaminha as operações ao
+Linux. Explique desktop status/start/stop/shell, exec e dir; Bash do host e
+métricas referem-se ao Linux dedicado, não ao terminal nativo do computador.
+
+Este pedido é de orientação: não execute instaladores nem altere VPS,
+containers, bancos ou configurações. Diferencie instruções de ações realmente
+executadas. Uma conexão MCP remota não dá acesso ao terminal do meu Mac ou
+Windows. Se o guia da conexão estiver antigo, informe essa diferença.
+```
+
 ## Aceitação antes de publicar suporte
 
 1. Em Windows/WSL2 e macOS/OrbStack novos, execute `--check`/`-Check` e confirme que nenhuma máquina é criada. Instale e confira usuário, arquitetura (`uname -m`), `docker info`, `jubart version` e acesso ao painel.

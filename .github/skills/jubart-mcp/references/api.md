@@ -1,5 +1,39 @@
 # Conexão MCP e API de integração
 
+## Instaladores desktop
+
+O Jubart 1.5.0 introduziu instaladores de desenvolvimento para Windows e macOS. O Jubart executa sempre em Linux; os instaladores preparam Ubuntu 24.04 dedicado e um atalho global no computador. Não são endpoints ou ações novas do MCP. Uma chave MCP não instala WSL/OrbStack nem concede terminal nativo no computador do usuário.
+
+| Sistema | Pré-requisito no computador | Ambiente criado |
+| --- | --- | --- |
+| macOS Intel/Apple Silicon | OrbStack instalado, aberto e comando `orb` no PATH | Ubuntu noble, máquina `jubart-dev` |
+| Windows AMD64/ARM64 | WSL2 disponível, com suporte a systemd | Ubuntu 24.04, distro `JubartDev` |
+| Linux de produção | Docker Engine local e requisitos do instalador Linux | Instalação direta por `./install.sh`, sem ambiente desktop |
+
+No **terminal do Mac**, na raiz do checkout oficial que contém os scripts:
+
+```bash
+bash distribution/desktop/install-macos.sh --check
+bash distribution/desktop/install-macos.sh
+```
+
+No **PowerShell do Windows**, na raiz do checkout:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\distribution\desktop\install-windows.ps1 -Check
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\distribution\desktop\install-windows.ps1
+```
+
+`--check`/`-Check` verifica requisitos e conflitos sem criar a máquina/distro nem instalar pacotes. Não valida a instalação completa, a saúde de aplicações ou a disponibilidade final da porta. O segundo comando prepara o Ubuntu, instala o Docker Engine **dentro desse Linux**, obtém o Jubart oficial e inicia somente o painel. Não é necessário Python/Node.js no Mac/Windows para a CLI; esses runtimes vêm no container da CLI. O instalador não migra aplicações nem bancos existentes para a nova máquina.
+
+O padrão usa a branch `main`. `--ref v1.5.0` no Mac ou `-Ref v1.5.0` no Windows seleciona a release desse exemplo; para outra versão, confira a tag no GitHub e as plataformas do painel e da CLI no Docker Hub. `--bin-dir`/`-BinDir` escolhe o destino do atalho. Mac: padrão `~/.local/bin`, com orientação para incluir no PATH. Windows: padrão `%LOCALAPPDATA%\Jubart\bin`, acrescentado ao PATH do usuário; abrir outro terminal carrega a alteração. Em PowerShell com política restritiva, `jubart.cmd` chama o launcher sem alterar a política global.
+
+Após instalar, `jubart`, `jubart apps`, `jubart status`, `jubart exec main` e `jubart dir main` operam dentro do Linux dedicado. Os atalhos `jubart desktop status`, `start`, `stop` e `shell` consultam/iniciam/param/abrem esse ambiente **pelo launcher do computador**, não por `jubart_cli_read/execute` do MCP. `desktop stop` interrompe os serviços locais dessa máquina. O workspace fica em `/home/jubart/jubart`; prefira projetos, dependências e volumes no armazenamento Linux. O Docker dessa máquina é independente do Docker Desktop/engine integrado do OrbStack e das VPS.
+
+O MCP já conectado continua administrando apenas a instalação correspondente à conexão. Bash do host e métricas representam o Linux dedicado; o instalador não cria chaves, não concede `terminal.host` e não inicia automaticamente `jubart host-agent`. Para consultar a orientação atual, use `infra_read` com `{"resource":"guide"}`: `skill` contém as instruções e `reference` inclui esta seção, lidas do workspace do servidor a cada consulta. Uma instalação remota com arquivos antigos continua entregando o guia antigo até esses arquivos serem atualizados nela.
+
+Para instalação efetiva, use execução autorizada no computador de destino; em uma conexão somente MCP, explique os comandos sem afirmar que criou a máquina. Não rode o script do Mac no shell Linux oferecido pelo MCP, não altere VPS para instalar no computador e não contorne conflitos removendo máquinas/volumes. Testes de contratos Windows/macOS e imagens Linux AMD64/ARM64 não comprovam o fluxo completo em WSL2/OrbStack reais. Veja requisitos, recuperação e aceitação no [guia desktop](https://github.com/paulo-leo/jubart/blob/main/docs/desktop.md).
+
 ## Modelo de acesso
 
 A integração oferece **MCP Streamable HTTP stateless** em `/mcp`, implementado com o SDK oficial, e endpoints HTTP simples para consulta e execução. Usa Bearer API keys provisionadas na guia **Conexão MCP**. Não é um provedor OAuth: configure o header Authorization no cliente. Use HTTPS na VPS. HTTP é adequado apenas ao desenvolvimento local/túnel protegido.
