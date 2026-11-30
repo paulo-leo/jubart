@@ -1,6 +1,8 @@
 # Atualizações oficiais pelo painel
 
-Abra **Administração → Manutenção do painel → Atualização oficial**. O gerenciador consulta as tags estáveis de `paulo-leo/jubart` no GitHub e as imagens `paulo2021/jubart` no Docker Hub. URLs ou repositórios alternativos não são aceitos. A distribuição validada é Linux amd64.
+Abra **Administração → Manutenção do painel → Atualização oficial**. O gerenciador consulta as tags estáveis de `paulo-leo/jubart` no GitHub e as imagens `paulo2021/jubart` no Docker Hub. URLs ou repositórios alternativos não são aceitos. O gerenciador seleciona o digest Linux AMD64 ou ARM64 correspondente à arquitetura em execução e confere a arquitetura das duas imagens antes de aplicar. Se uma release não oferecer essa plataforma, a atualização é bloqueada, sem fallback para emulação. As releases já publicadas somente em AMD64 continuam com esse limite.
+
+Nos [ambientes desktop](desktop.md), a atualização ocorre dentro do Linux dedicado, preservando o mesmo procedimento do servidor. Atualizar o Jubart não atualiza WSL/OrbStack nem a distribuição Ubuntu.
 
 ## Usar
 

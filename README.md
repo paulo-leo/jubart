@@ -189,7 +189,9 @@ A estrutura permite combinar aplicações PHP, processos Node.js e sites estáti
 
 ### Dependências do host
 
-Use Linux amd64 com **Docker Engine e acesso ao daemon local por socket Unix**, shell POSIX e ferramentas usuais (`readlink`, `stat`, `mktemp`, `mkfifo`, `id`, `ln`). Git é necessário para clonar/atualizar; Bash é usado pelo atalho `jubart dir`. **Python, Node.js, Compose, Buildx, certificados e dados de fuso da CLI vêm na imagem `paulo2021/jubart:cli-1.4.0`**. Não precisam ser instalados no host para executar `jubart` ou o instalador. O primeiro uso baixa a imagem; um checkout de desenvolvimento pode construir o runtime localmente com Docker e `tar`.
+**Windows e macOS para desenvolvimento:** use os [instaladores desktop](docs/desktop.md). Eles preparam Ubuntu 24.04 dedicado no WSL2/OrbStack e encaminham o comando global `jubart` para esse Linux. Produção continua exclusivamente em Linux, pelo procedimento abaixo. A versão 1.5.0 inclui instaladores e publicação AMD64/ARM64; a instalação completa em WSL2/OrbStack ainda exige validação no computador de destino. A release anterior `1.4.0` permanece AMD64.
+
+Use Linux AMD64 ou ARM64 com **Docker Engine e acesso ao daemon local por socket Unix**, shell POSIX e ferramentas usuais (`readlink`, `stat`, `mktemp`, `mkfifo`, `id`, `ln`). Git é necessário para clonar/atualizar; Bash é usado pelo atalho `jubart dir`. **Python, Node.js, Compose, Buildx, certificados e dados de fuso da CLI vêm na imagem `paulo2021/jubart:cli-1.5.0`**. Não precisam ser instalados no host para executar `jubart` ou o instalador. O primeiro uso baixa a imagem; um checkout de desenvolvimento pode construir o runtime localmente com Docker e `tar`.
 
 Em Ubuntu/Debian, para os utilitários do host:
 
@@ -4183,7 +4185,7 @@ Para aplicar a atualização visual, execute `sudo docker compose up -d --build 
 
 ### Versão do painel
 
-A versão atual do Jubart é `1.4.0`. Ela aparece na CLI e ao lado do logo na barra lateral do painel, inclusive para contas com acesso limitado. A fonte única é o campo `version` de `docker/panel/package.json`, também usado na identificação do servidor MCP. Ela é incorporada à interface durante o build, não é uma configuração do `.env`.
+A versão atual do Jubart é `1.5.0`. Ela aparece na CLI e ao lado do logo na barra lateral do painel, inclusive para contas com acesso limitado. A fonte única é o campo `version` de `docker/panel/package.json`, também usado na identificação do servidor MCP. Ela é incorporada à interface durante o build, não é uma configuração do `.env`.
 
 Para registrar uma nova versão, use `npm --prefix docker/panel version 1.1.1 --no-git-tag-version` (substitua pela versão desejada). O comando atualiza também o lockfile. Depois execute `sudo docker compose up -d --build --no-deps panel` e recarregue o navegador. Use o padrão MAJOR.MINOR.PATCH: correção incrementa PATCH; funcionalidade compatível incrementa MINOR; mudança incompatível incrementa MAJOR. Essa identificação é do Jubart e não altera versões das imagens ou das aplicações hospedadas.
 
@@ -4829,3 +4831,7 @@ O MCP também pode [gerenciar notificações HTTP de incidentes e executar Bash 
 ### Novidades do Jubart 1.4.0
 
 A versão 1.4.0 inclui consultas SQL somente leitura pelas conexões salvas do painel, diagnóstico PHP/Composer/extensões/imagens pelo MCP, sessões Bash dos containers dos apps e destinos HTTP para incidentes e mudanças de estado. O painel também oferece atualização oficial a partir do GitHub e Docker Hub. Aplicações, bancos, volumes e permissões existentes são preservados; ações novas precisam de concessão explícita. Consulte o [guia MCP](docs/MCP.md), as [notificações HTTP](docs/incident-webhooks.md) e o [fluxo de atualização oficial](docs/official-updates.md).
+
+### Novidades do Jubart 1.5.0
+
+Instaladores de desenvolvimento preparam Ubuntu 24.04 dedicado no WSL2 (Windows) ou OrbStack (macOS), com comando global `jubart` e atalhos `desktop start`, `stop`, `status` e `shell`. O pipeline testa e publica painel e CLI em Linux AMD64 e ARM64; o atualizador seleciona e valida a arquitetura antes de aplicar. Produção continua em Linux, sem migração automática de aplicações, dados ou instalações existentes. Consulte os [requisitos, limites e roteiro de teste desktop](docs/desktop.md).

@@ -5,6 +5,7 @@ import argparse
 import base64
 import json
 import os
+import platform
 from pathlib import Path
 import secrets
 import subprocess
@@ -23,11 +24,12 @@ def run(arguments):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', help='Imagem local que será testada e publicada')
+    parser.add_argument('--architecture', choices=['amd64', 'arm64'], default={'x86_64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}.get(platform.machine()))
     args = parser.parse_args()
     version = json.loads((Path(__file__).resolve().parents[1] / 'docker/panel/package.json').read_text())['version']
     metadata = json.loads(run(['docker', 'image', 'inspect', args.image]))[0]
-    if (metadata['Os'], metadata['Architecture']) != ('linux', 'amd64'):
-        raise RuntimeError('A release deve usar a plataforma linux/amd64.')
+    if not args.architecture or (metadata['Os'], metadata['Architecture']) != ('linux', args.architecture):
+        raise RuntimeError('A imagem deve usar a plataforma Linux nativa selecionada.')
     name = 'jubart-release-check-' + uuid.uuid4().hex[:12]
     with tempfile.TemporaryDirectory(prefix='jubart-release-check-') as folder:
         root = Path(folder)

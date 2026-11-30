@@ -21,10 +21,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  desktop:
+    name: Validar atalhos Windows e macOS
+    uses: ./.github/workflows/desktop-checks.yml
+
   image:
-    name: Testar e construir imagem
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    name: Testar e construir imagem (${{ matrix.arch }})
+    needs: desktop
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      publish: ${{ steps.release.outputs.publish }}
     env:
       COMPOSE_FILE: compose.yaml
       COMPOSE_ENV_FILES: .env.example
@@ -80,6 +96,7 @@ jobs:
       - name: Testar CLI e painel
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_jubart*.py'
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_desktop.py'
           npm test --prefix docker/panel
 
       - name: Preparar Docker Buildx
@@ -89,7 +106,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: ./docker/panel
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           load: true
           push: false
           tags: paulo2021/jubart:${{ steps.release.outputs.version }}
@@ -104,17 +121,23 @@ jobs:
       - name: Testar imagem final em container isolado
         env:
           VERSION: ${{ steps.release.outputs.version }}
-        run: python3 scripts/test-release-image.py "paulo2021/jubart:$VERSION"
+        run: python3 scripts/test-release-image.py "paulo2021/jubart:$VERSION" --architecture "${{ matrix.arch }}"
 
       - name: Construir runtime independente da CLI
         env:
           VERSION: ${{ steps.release.outputs.version }}
-        run: sh scripts/build-cli.sh "paulo2021/jubart:cli-$VERSION"
+        run: |
+          sh scripts/build-cli.sh "paulo2021/jubart:cli-$VERSION" \
+            --platform "linux/${{ matrix.arch }}" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}"
 
       - name: Testar instalação e console sem dependências do host
         env:
           VERSION: ${{ steps.release.outputs.version }}
-        run: python3 scripts/test-cli-runtime.py "paulo2021/jubart:cli-$VERSION"
+        run: |
+          python3 scripts/test-cli-runtime.py "paulo2021/jubart:cli-$VERSION"
+          python3 scripts/desktop/test-argv.py "paulo2021/jubart:cli-$VERSION"
 
       - name: Testar controle MCP com containers descartáveis
         env:
@@ -138,11 +161,12 @@ jobs:
           username: paulo2021
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Publicar a imagem testada
+      - name: Enviar imagens testadas para composição dos manifestos
         if: steps.release.outputs.publish == 'true'
         env:
           IMAGE: paulo2021/jubart:${{ steps.release.outputs.version }}
           CLI_IMAGE: paulo2021/jubart:cli-${{ steps.release.outputs.version }}
+          STAGING: paulo2021/jubart:build-${{ github.sha }}-${{ matrix.arch }}
         run: |
           for target in "$CLI_IMAGE" "$IMAGE"; do
             if docker buildx imagetools inspect "$target" > /tmp/manifest.txt 2> /tmp/manifest-error.txt; then
@@ -153,20 +177,51 @@ jobs:
               exit 1
             fi
           done
-          docker push "$CLI_IMAGE"
-          docker push "$IMAGE"
-          docker buildx imagetools inspect "$CLI_IMAGE" >> "$GITHUB_STEP_SUMMARY"
-          docker buildx imagetools inspect "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          docker tag "$IMAGE" "$STAGING"
+          docker tag "$CLI_IMAGE" "$STAGING-cli"
+          docker push "$STAGING"
+          docker push "$STAGING-cli"
 
       - name: Resumir validação
         env:
           VERSION: ${{ steps.release.outputs.version }}
           PUBLISHED: ${{ steps.release.outputs.publish }}
         run: |
-          echo "Imagem validada: paulo2021/jubart:$VERSION (linux/amd64)." >> "$GITHUB_STEP_SUMMARY"
-          echo "CLI validada: paulo2021/jubart:cli-$VERSION (linux/amd64)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Imagem validada: paulo2021/jubart:$VERSION (linux/${{ matrix.arch }})." >> "$GITHUB_STEP_SUMMARY"
+          echo "CLI validada: paulo2021/jubart:cli-$VERSION (linux/${{ matrix.arch }})." >> "$GITHUB_STEP_SUMMARY"
           if [ "$PUBLISHED" = true ]; then
-            echo 'Publicada no Docker Hub. Nenhum deploy foi executado.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Imagem temporária enviada. A tag final depende da validação das duas arquiteturas. Nenhum deploy foi executado.' >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'Somente validação. Publique por tag vX.Y.Z ou execução manual com publish habilitado.' >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  publish:
+    name: Publicar manifestos AMD64 e ARM64
+    needs: image
+    if: needs.image.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: paulo2021
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Conferir imutabilidade e publicar somente imagens testadas
+        env:
+          VERSION: ${{ needs.image.outputs.version }}
+          STAGING: paulo2021/jubart:build-${{ github.sha }}
+        run: |
+          for tag in "$VERSION" "cli-$VERSION"; do
+            if docker buildx imagetools inspect "paulo2021/jubart:$tag" > /tmp/manifest.txt 2> /tmp/manifest-error.txt; then
+              echo "::error::A versão $tag já existe. Incremente a versão."
+              exit 1
+            elif ! grep -Eq '(not found|manifest unknown)' /tmp/manifest-error.txt; then
+              cat /tmp/manifest-error.txt >&2
+              exit 1
+            fi
+          done
+          docker buildx imagetools create --tag "paulo2021/jubart:cli-$VERSION" "$STAGING-amd64-cli" "$STAGING-arm64-cli"
+          docker buildx imagetools create --tag "paulo2021/jubart:$VERSION" "$STAGING-amd64" "$STAGING-arm64"
+          docker buildx imagetools inspect "paulo2021/jubart:cli-$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          docker buildx imagetools inspect "paulo2021/jubart:$VERSION" >> "$GITHUB_STEP_SUMMARY"

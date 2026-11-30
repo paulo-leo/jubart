@@ -6,7 +6,7 @@
 
 Painel de infraestrutura para administrar aplicações web, containers, domínios, bancos de dados, filas e backups. Interface em português e CLI interativa para acompanhar a instalação pelo terminal.
 
-[Código-fonte](https://github.com/paulo-leo/jubart) · [Documentação completa](https://github.com/paulo-leo/jubart/blob/main/README.md) · [Versão 1.4.0](https://github.com/paulo-leo/jubart/tree/v1.4.0) · [Suporte e problemas](https://github.com/paulo-leo/jubart/issues)
+[Código-fonte](https://github.com/paulo-leo/jubart) · [Documentação completa](https://github.com/paulo-leo/jubart/blob/main/README.md) · [Versão 1.5.0](https://github.com/paulo-leo/jubart/tree/v1.5.0) · [Suporte e problemas](https://github.com/paulo-leo/jubart/issues)
 
 ## Instalação e administração com IA
 
@@ -34,7 +34,16 @@ O assistente precisa de ferramentas de execução local ou SSH autorizado para r
 
 **Depois da instalação**, a [integração MCP do Jubart](https://github.com/paulo-leo/jubart/blob/main/docs/MCP.md) permite monitorar toda a instalação e operar containers, aplicações, WebSockets, filas/jobs, backups e conexões de banco conforme as ações concedidas. A [skill Jubart MCP](https://github.com/paulo-leo/jubart/blob/main/.github/skills/jubart-mcp/SKILL.md) orienta essas operações. Configure a chave no armazenamento de segredos do cliente; não é necessário enviá-la na conversa. O Bash no host é opcional, exige a permissão `terminal.host` e o agente local e executa com os privilégios do usuário que iniciou o agente.
 
-## Novidades da versão 1.4.0
+## Novidades da versão 1.5.0
+
+- **Windows e macOS para desenvolvimento:** instaladores criam Ubuntu 24.04 dedicado no WSL2/OrbStack e encaminham o comando global `jubart` ao Linux.
+- **AMD64 e ARM64:** painel e CLI publicados nas duas arquiteturas após testes em runners Linux nativos.
+- **Atualização por arquitetura:** consulta o digest correto e bloqueia imagem incompatível antes de aplicar.
+- **Instalações existentes preservadas:** produção continua em Linux; nenhuma migração automática de aplicações, bancos ou volumes.
+
+Consulte os [instaladores e o roteiro de aceitação desktop](https://github.com/paulo-leo/jubart/blob/main/docs/desktop.md). Os testes de contratos não substituem uma instalação completa no seu Windows/Mac.
+
+### Recursos mantidos da versão 1.4.0
 
 - **SQL somente leitura pelo MCP:** listar as conexões salvas no painel, validar e executar SELECT, SHOW, DESCRIBE e EXPLAIN de SELECT, com resultados em tabela e transações READ ONLY. Alterações são bloqueadas, mesmo com uma conta de banco gravável.
 - **PHP, Composer e imagens pelo MCP:** consultar versões encontradas, extensões carregadas, configurações CLI permitidas e imagens reais com IDs e digests.
@@ -62,20 +71,20 @@ As chaves existentes mantêm suas permissões. Novas ações precisam ser conced
 | Painel Jubart | Servidor Node.js, dependências de produção e interface React compilada incluídos na imagem |
 | Ferramentas do painel | Docker CLI, Compose e Buildx incluídos na imagem |
 | Traefik, bancos, PHP, cache e outros serviços | Containers separados, definidos pelos arquivos Compose da instalação |
-| CLI e instalador | Comando shell global no host; Python, Node.js, Compose e Buildx executados em `paulo2021/jubart:cli-1.4.0` |
+| CLI e instalador | Comando shell global no host; Python, Node.js, Compose e Buildx executados em `paulo2021/jubart:cli-1.5.0` |
 | Projetos, credenciais, configurações e dados | Diretórios e volumes persistentes da sua instalação |
 
 Não é necessário instalar Node.js, npm, PHP ou os bancos diretamente no host. As dependências das suas aplicações são preparadas conforme cada projeto.
 
 ## Requisitos
 
-- **Linux x86_64/amd64**, com acesso ao daemon Docker pelo usuário da instalação.
+- **Linux AMD64 ou ARM64**, com acesso ao daemon Docker pelo usuário da instalação.
 - **Docker Engine** com cliente Docker e daemon local por socket Unix.
 - Git para obter o código, shell POSIX e utilitários usuais (`stat`, `readlink`, `mktemp`, `mkfifo`, `id`, `ln`). Bash para abrir a pasta do projeto no host.
 - A CLI usa Python, Node.js, Compose, Buildx, certificados e dados de fuso **dentro da imagem**, sem exigir esses runtimes no host. A primeira execução baixa a imagem da CLI; para um build local a partir do código, tenha também `tar` e um builder Docker disponível.
 - Espaço em disco e memória compatíveis com as aplicações e serviços que você habilitar.
 
-A plataforma publicada e validada é **linux/amd64**. ARM64 e execução no Windows/WSL ainda não foram validadas.
+A publicação 1.5.0 exige validação de painel e CLI em **linux/amd64** e **linux/arm64**. No Windows/macOS, o Jubart roda dentro de Linux dedicado; a instalação completa em WSL2/OrbStack ainda precisa ser validada no computador de destino. Produção é exclusivamente Linux. Veja o [guia desktop](https://github.com/paulo-leo/jubart/blob/main/docs/desktop.md).
 
 ## Instalar usando a imagem publicada
 
@@ -94,7 +103,7 @@ sudo update-ca-certificates
 Com os requisitos instalados, baixe os arquivos da versão:
 
 ```bash
-git clone --branch v1.4.0 --depth 1 https://github.com/paulo-leo/jubart.git
+git clone --branch v1.5.0 --depth 1 https://github.com/paulo-leo/jubart.git
 cd jubart
 ```
 
@@ -117,7 +126,7 @@ Abra o `.env` criado e acrescente **`:compose.production.yaml` ao final do valor
 COMPOSE_FILE=compose.yaml:config/automation.compose.json:config/apps.compose.yaml:config/proxy-network.compose.yaml:compose.production.yaml
 ```
 
-O override seleciona `paulo2021/jubart:1.4.0` e desativa o build local do painel. A variável opcional `JUBART_IMAGE` permite escolher outra versão ou digest.
+O override seleciona `paulo2021/jubart:1.5.0` e desativa o build local do painel. A variável opcional `JUBART_IMAGE` permite escolher outra versão ou digest.
 
 ### 4. Baixar e iniciar somente o painel
 
@@ -135,7 +144,7 @@ Os demais serviços podem ser configurados e iniciados conforme a necessidade da
 ## Baixar apenas a imagem
 
 ```bash
-docker pull paulo2021/jubart:1.4.0
+docker pull paulo2021/jubart:1.5.0
 ```
 
 Esse comando não inicia containers, não instala a CLI no host e não baixa automaticamente todos os bancos e runtimes da infraestrutura.
@@ -158,7 +167,9 @@ Preserve o workspace e os volumes persistentes. Para voltar a uma versão anteri
 
 | Tag | Plataforma | Uso |
 | --- | --- | --- |
-| `1.4.0` | `linux/amd64` | Painel da versão 1.4.0 |
+| `1.5.0` | `linux/amd64`, `linux/arm64` | Painel da versão 1.5.0 |
+| `cli-1.5.0` | `linux/amd64`, `linux/arm64` | Runtime da CLI e do instalador 1.5.0 |
+| `1.4.0` | `linux/amd64` | Painel da versão anterior |
 | `cli-1.4.0` | `linux/amd64` | Runtime independente da CLI e do instalador |
 | `1.2.0` | `linux/amd64` | Painel anterior com runtime independente da CLI |
 | `cli-1.2.0` | `linux/amd64` | Runtime da versão anterior |

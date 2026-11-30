@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {gzipSync} from 'node:zlib';
-import {createOfficialSource,blobHash,parseReleaseArchive,publicReleasePath} from '../official-release.mjs';
+import {createOfficialSource,blobHash,parseReleaseArchive,publicReleasePath,releaseArchitecture} from '../official-release.mjs';
 import {createPanelUpdates} from '../panel-updates.mjs';
 import {createPanelMaintenance} from '../panel-maintenance.mjs';
 import {updatePanel} from '../panel-update-worker.mjs';
@@ -13,7 +13,7 @@ const oldVersion='1.3.0',newVersion='1.4.0',commit='e'.repeat(40),digest='sha256
 const bytes=value=>Buffer.from(value);
 function release(version){return new Map(Object.entries({'docker/panel/package.json':JSON.stringify({version}),'docker/panel/package-lock.json':JSON.stringify({version,packages:{'':{version}}}),'config/cli-image':'paulo2021/jubart:cli-'+version+'\n','compose.yaml':'services:\n  panel: {}\n','scripts/example.sh':'echo '+version+'\n','README.md':'Original documentation','docker/traefik/apps.yml':'route '+version} ).map(([name,value])=>[name,bytes(value)]));}
 const tree=archive=>Object.fromEntries([...archive].map(([name,value])=>[name,{sha:blobHash(value),mode:name.endsWith('.sh')?0o755:0o644}]));
-async function fixture(t){
+async function fixture(t,{architecture=process.arch,imageArchitecture=releaseArchitecture(architecture)}={}){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'jubart-official-update-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));const base=release(oldVersion),target=release(newVersion),calls=[],audits=[];let now=Date.now(),busy=false,failHealth=false,failPull=false,mutateOnPull=false;let image='sha256:'+'1'.repeat(64),version=oldVersion,panelId='a'.repeat(64),serial=0;
  for(const [name,value]of base){await fs.mkdir(path.dirname(path.join(root,name)),{recursive:true});await fs.writeFile(path.join(root,name),value,{mode:tree(base)[name].mode});}
  await fs.writeFile(path.join(root,'.env'),"PANEL_PASSWORD=never-expose-update-secret\nCOMPOSE_FILE=compose.yaml\nEXACT='literal-$VALUE'\n");await fs.mkdir(path.join(root,'config'),{recursive:true});await fs.writeFile(path.join(root,'config/apps.json'),'{"preserve":"private-app-config"}');
@@ -22,7 +22,7 @@ async function fixture(t){
  const app={Id:'b'.repeat(64),Image:'sha256:'+'2'.repeat(64),State:{Running:true,StartedAt:'unchanged-start'},Config:{Labels:{'com.docker.compose.project':'infra','com.docker.compose.service':'php'}},Mounts:[{Type:'bind',Source:path.join(root,'docker/traefik/apps.yml'),Destination:'/live-config',RW:false},{Type:'volume',Source:'/var/lib/docker/volumes/private/_data',Destination:'/data',Name:'preserved-volume',RW:true}]};
  const docker=async args=>{calls.push(args);
   if(args[0]==='pull'){if(failPull)throw Object.assign(Error('download falhou'),{output:'network never-expose-update-secret'});if(mutateOnPull)await fs.appendFile(path.join(root,'scripts/example.sh'),'external edit');return 'downloaded';}
-  if(args[0]==='image'&&args[1]==='inspect')return JSON.stringify([{Os:'linux',Architecture:'amd64',Config:{Labels:{'org.opencontainers.image.version':newVersion,'org.opencontainers.image.revision':commit,'org.opencontainers.image.source':'https://github.com/paulo-leo/jubart'}}}]);
+  if(args[0]==='image'&&args[1]==='inspect')return JSON.stringify([{Os:'linux',Architecture:imageArchitecture,Config:{Labels:{'org.opencontainers.image.version':newVersion,'org.opencontainers.image.revision':commit,'org.opencontainers.image.source':'https://github.com/paulo-leo/jubart'}}}]);
   if(args[0]==='ps')return args.includes('-aq')?panelId+'\n'+app.Id:panelId;
   if(args[0]==='inspect')return JSON.stringify(args.slice(1).map(id=>id===app.Id?app:panel()));
   if(args[0]==='create')return 'c'.repeat(64);
@@ -38,7 +38,7 @@ async function fixture(t){
  };
  const source={tags:async()=>[{version:newVersion,commit,url:'https://github.com/paulo-leo/jubart/tree/v'+newVersion},{version:oldVersion,commit:'8'.repeat(40)}],tree:async sha=>tree(sha===commit?target:base),archive:async()=>new Map(target),image:async(v,cli)=>({tag:(cli?'cli-':'')+v,digest:cli?cliDigest:digest,reference:'paulo2021/jubart@'+(cli?cliDigest:digest)})};
  const maintenance=createPanelMaintenance({root,composeConfig:async()=>definition,docker,isBusy:()=>busy,audit:async event=>audits.push(event)}),updates=createPanelUpdates({root,runningVersion:oldVersion,composeConfig:async()=>definition,docker,maintenance,source,now:()=>now});
- return {root,base,target,calls,audits,docker,maintenance,updates,app,source,definition,clock:ms=>now+=ms,busy:v=>busy=v,failHealth:v=>failHealth=v,failPull:v=>failPull=v,mutateOnPull:v=>mutateOnPull=v,version:()=>version,worker:job=>updatePanel({root,id:job.id,project:'infra',run:docker,delay:async()=>{},healthAttempts:1})};
+ return {root,base,target,calls,audits,docker,maintenance,updates,app,source,definition,clock:ms=>now+=ms,busy:v=>busy=v,failHealth:v=>failHealth=v,failPull:v=>failPull=v,mutateOnPull:v=>mutateOnPull=v,version:()=>version,worker:job=>updatePanel({root,id:job.id,project:'infra',run:docker,delay:async()=>{},healthAttempts:1,architecture})};
 }
 test('atualização oficial: catálogo é consultado explicitamente e a prévia não altera código/configurações',async t=>{
  const f=await fixture(t),before=await fs.readFile(path.join(f.root,'.env'),'utf8');assert.equal((await f.updates.read()).checkedAt,null);const catalog=await f.updates.check();assert.equal(catalog.versions[0].version,newVersion);
@@ -76,8 +76,26 @@ function tar(entries){const parts=[];for(const [name,value,type='0']of entries){
 test('pacote oficial: verifica hashes, limita entradas e recusa links/traversal/arquivos privados',()=>{
  const files={'README.md':{sha:blobHash(bytes('ok')),mode:0o644}};assert.equal(parseReleaseArchive(tar([['repo/README.md','ok']]),files).get('README.md').toString(),'ok');assert.throws(()=>parseReleaseArchive(tar([['repo/README.md','tampered']]),files),/corresponde/);assert.throws(()=>parseReleaseArchive(tar([['repo/../.env','secret']]),files),/inseguro/);assert.throws(()=>parseReleaseArchive(tar([['repo/README.md','','2']]),files),/não permitida/);assert.throws(()=>parseReleaseArchive(tar([['repo/.env','secret']]),files),/não permitida/);assert.throws(()=>parseReleaseArchive(tar([]),files),/incompleto/);assert.throws(()=>parseReleaseArchive(tar([['repo/README.md','ok'],['repo/README.md','ok']]),files),/não permitida/);
  for(const file of ['.env','.git/config','config/apps.json','config/jubart-release.compose.yaml','docker/traefik/proxy-hosts.yml','docker/panel/node_modules/evil','/tmp/evil','scripts/../.env'])assert.equal(publicReleasePath(file),false,file);
+ for(const file of ['distribution/desktop/.gitattributes','scripts/desktop/.gitattributes','distribution/desktop/install-windows.ps1','scripts/desktop/bootstrap-linux.sh'])assert.equal(publicReleasePath(file),true,file);
 });
 test('origem oficial: catálogo fixo, imagens amd64 por digest e redirecionamentos fechados',async()=>{
- const urls=[],source=createOfficialSource({fetcher:async url=>{urls.push(url);if(url.includes('/tags?'))return Response.json([{name:'v1.4.0',commit:{sha:commit}},{name:'v1.5.0-beta',commit:{sha:commit}}]);return Response.json({images:[{os:'linux',architecture:'amd64',digest}]});}});assert.equal((await source.tags()).length,1);assert.equal((await source.image(newVersion)).reference,'paulo2021/jubart@'+digest);assert.ok(urls.every(url=>url.startsWith('https://api.github.com/repos/paulo-leo/jubart/')||url.startsWith('https://hub.docker.com/v2/repositories/paulo2021/jubart/')));
+ const urls=[],source=createOfficialSource({architecture:'amd64',fetcher:async url=>{urls.push(url);if(url.includes('/tags?'))return Response.json([{name:'v1.4.0',commit:{sha:commit}},{name:'v1.5.0-beta',commit:{sha:commit}}]);return Response.json({images:[{os:'linux',architecture:'amd64',digest}]});}});assert.equal((await source.tags()).length,1);assert.equal((await source.image(newVersion)).reference,'paulo2021/jubart@'+digest);assert.ok(urls.every(url=>url.startsWith('https://api.github.com/repos/paulo-leo/jubart/')||url.startsWith('https://hub.docker.com/v2/repositories/paulo2021/jubart/')));
  const bad=createOfficialSource({fetcher:async()=>new Response(null,{status:302,headers:{location:'https://evil.example/archive'}})});await assert.rejects(bad.tags(),/Origem/);
+});
+test('origem oficial: seleciona ARM64 nativo e recusa fallback silencioso ou arquitetura desconhecida',async()=>{
+ const armDigest='sha256:'+'a'.repeat(64),fetcher=async()=>Response.json({images:[{os:'linux',architecture:'amd64',digest},{os:'linux',architecture:'arm64',digest:armDigest}]});
+ for(const architecture of ['x64','amd64','arm64']){
+  const result=await createOfficialSource({architecture,fetcher}).image(newVersion,true);
+  assert.equal(result.architecture,architecture==='arm64'?'arm64':'amd64');
+  assert.equal(result.digest,architecture==='arm64'?armDigest:digest);
+ }
+ const unavailable=createOfficialSource({architecture:'arm64',fetcher:async()=>Response.json({images:[{os:'linux',architecture:'amd64',digest}]})});
+ await assert.rejects(unavailable.image(newVersion),/linux\/arm64 não disponível/);
+ await assert.rejects(createOfficialSource({architecture:'riscv64',fetcher}).image(newVersion),/Arquitetura/);
+});
+test('atualização ARM64: preserva serviços e recusa imagem AMD64 antes de trocar o painel',async t=>{
+ const native=await fixture(t,{architecture:'arm64'}),preview=await native.updates.preview(newVersion),{job}=await native.updates.apply({planId:preview.planId},'admin');
+ await native.worker(job);assert.equal((await native.maintenance.read()).job.state,'success');assert.equal(native.app.State.StartedAt,'unchanged-start');
+ const wrong=await fixture(t,{architecture:'arm64',imageArchitecture:'amd64'}),plan=await wrong.updates.preview(newVersion),request=await wrong.updates.apply({planId:plan.planId},'admin');
+ await wrong.worker(request.job);assert.equal((await wrong.maintenance.read()).job.state,'error');assert.equal(wrong.calls.some(args=>args.includes('up')),false);assert.equal(wrong.version(),oldVersion);
 });

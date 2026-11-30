@@ -3,10 +3,10 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {atomicWrite,parseEnv} from './core.mjs';
 import {runDocker,panelComposeArgs} from './panel-rebuild-worker.mjs';
-import {officialRepository,officialImage,blobHash,contentHash,updateFail} from './official-release.mjs';
+import {officialRepository,officialImage,blobHash,contentHash,updateFail,releaseArchitecture} from './official-release.mjs';
 import {releaseState,releaseOverlay,jsonFile,fileState,stateEqual,writeManagedFile,updateEnvironment,overlayText,escapedDefinition,inspectProject,projectSignature,assertProjectUnchanged} from './update-files.mjs';
 const saveJSON=async(file,value)=>{await fs.mkdir(path.dirname(file),{recursive:true,mode:0o700});await atomicWrite(file,JSON.stringify(value,null,2)+'\n');};
-export async function updatePanel({root,id,project,run=runDocker,delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),healthAttempts=90}){
+export async function updatePanel({root,id,project,run=runDocker,delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),healthAttempts=90,architecture=process.arch}){
  if(!path.isAbsolute(root)||!/^[a-f0-9]{32}$/.test(id)||!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(project))updateFail('Argumentos de atualização inválidos.');
  const maintenance=path.join(root,'.panel-state/panel-maintenance'),stateFile=path.join(maintenance,'state.json'),requestDirectory=path.join(maintenance,id),directory=path.join(root,releaseState);
  const initialJob=await jsonFile(stateFile),request=await jsonFile(path.join(requestDirectory,'update.json'));if(initialJob?.id!==id||initialJob.state!=='queued'||!['official-update','official-rollback'].includes(initialJob.kind)||!/^[a-f0-9]{32}$/.test(request?.planId||''))updateFail('Solicitação de atualização inválida.');
@@ -39,7 +39,10 @@ export async function updatePanel({root,id,project,run=runDocker,delay=ms=>new P
   }
   await phase('downloading','Baixando as imagens oficiais do painel e da CLI. Os serviços continuam em execução.');
   for(const image of [plan.panelImage,plan.cliImage]){if(!new RegExp('^'+officialImage+'@sha256:[a-f0-9]{64}$').test(image?.reference||''))updateFail('Referência de imagem oficial inválida.');output+='\n'+await command(['pull',image.reference],{timeout:1800000,combine:true});}
-  const [image]=JSON.parse(await command(['image','inspect',plan.panelImage.reference]));const labels=image?.Config?.Labels||{};if(image.Os!=='linux'||image.Architecture!=='amd64'||labels['org.opencontainers.image.version']!==plan.version||labels['org.opencontainers.image.revision']!==plan.commit||labels['org.opencontainers.image.source']!=='https://github.com/'+officialRepository)updateFail('A imagem do painel não corresponde à versão e revisão oficiais.');
+  const expectedArchitecture=releaseArchitecture(architecture);
+  for(const target of [plan.panelImage,plan.cliImage])if(target.architecture&&target.architecture!==expectedArchitecture)updateFail('A arquitetura da prévia difere deste ambiente.');
+  const [image]=JSON.parse(await command(['image','inspect',plan.panelImage.reference]));const labels=image?.Config?.Labels||{};if(image.Os!=='linux'||image.Architecture!==expectedArchitecture||labels['org.opencontainers.image.version']!==plan.version||labels['org.opencontainers.image.revision']!==plan.commit||labels['org.opencontainers.image.source']!=='https://github.com/'+officialRepository)updateFail('A imagem do painel não corresponde à versão e revisão oficiais.');
+  const [cliMetadata]=JSON.parse(await command(['image','inspect',plan.cliImage.reference]));if(cliMetadata?.Os!=='linux'||cliMetadata.Architecture!==expectedArchitecture)updateFail('Runtime da CLI com arquitetura incompatível.');
   const cliVersion=(await command(['run','--rm','--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges:true','--pids-limit','64','--memory','128m','--entrypoint','node',plan.cliImage.reference,'-p',"require('/usr/local/lib/jubart/docker/panel/package.json').version"])).trim();if(cliVersion!==plan.version)updateFail('Runtime da CLI com versão incompatível.');await assertPlan();
   await phase('backup','Guardando backup privado do código e da seleção de imagens.');
   const definition=JSON.parse(await fs.readFile(path.join(requestDirectory,'compose.json'),'utf8'),(_key,value)=>typeof value==='string'?value.replaceAll('$$','$'):value),current=(await inspectProject(run,project)).find(row=>row.service==='panel');if(!current?.running||!/^sha256:[a-f0-9]{64}$/.test(current.image))updateFail('Imagem anterior não identificada.');

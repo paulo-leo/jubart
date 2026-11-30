@@ -1,6 +1,11 @@
 #!/bin/sh
 # Run as the owner of the checkout. sudo is used only for the command symlink.
 set -eu
+case "$(uname -s)" in
+  Linux) ;;
+  Darwin) echo 'No macOS, use bash distribution/desktop/install-macos.sh (Ubuntu no OrbStack).' >&2; exit 1 ;;
+  *) echo 'Execute no Linux. No Windows, use distribution/desktop/install-windows.ps1 (WSL2).' >&2; exit 1 ;;
+esac
 JUBART_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 JUBART_BIN=/usr/local/bin
 JUBART_START=true

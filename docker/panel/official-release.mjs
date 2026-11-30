@@ -6,6 +6,11 @@ import {gunzipSync} from 'node:zlib';
 
 export const officialRepository='paulo-leo/jubart';
 export const officialImage='paulo2021/jubart';
+export function releaseArchitecture(architecture=process.arch){
+ const value=architecture==='x64'?'amd64':architecture;
+ if(!['amd64','arm64'].includes(value))updateFail('Arquitetura de atualização não suportada: '+architecture+'.',409);
+ return value;
+}
 export const releaseVersion=value=>typeof value==='string'&&/^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/.test(value);
 export const compareVersions=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2];};
 export const blobHash=buffer=>createHash('sha1').update('blob '+buffer.length+'\0').update(buffer).digest('hex');
@@ -23,7 +28,7 @@ async function limitedBody(response,limit){let size=0;const chunks=[];for await(
 let systemCA;try{systemCA=readFileSync('/etc/ssl/certs/ca-certificates.crt');}catch{}
 const officialAgent=new https.Agent({proxyEnv:process.env,...(systemCA?{ca:systemCA}:{})});
 export function officialFetch(url,{headers,signal}={}){return new Promise((resolve,reject)=>{const request=https.get(url,{headers,signal,agent:officialAgent},response=>{const headers=new Headers();for(const [key,value]of Object.entries(response.headers))if(value!==undefined)headers.set(key,Array.isArray(value)?value.join(', '):value);resolve(new Response(Readable.toWeb(response),{status:response.statusCode,headers}));});request.on('error',reject);});}
-export function createOfficialSource({fetcher=officialFetch}={}){
+export function createOfficialSource({fetcher=officialFetch,architecture=process.arch}={}){
  async function request(url,{json=true,limit=8*1024*1024}={}){
   let current=new URL(url);
   for(let redirect=0;redirect<4;redirect++){
@@ -37,7 +42,7 @@ export function createOfficialSource({fetcher=officialFetch}={}){
  }
  async function tags(){const rows=await request('https://api.github.com/repos/'+officialRepository+'/tags?per_page=100');if(!Array.isArray(rows))updateFail('Catálogo oficial inválido.',502);return rows.filter(row=>releaseVersion(row.name?.slice(1))&&row.name.startsWith('v')&&/^[a-f0-9]{40}$/.test(row.commit?.sha)).map(row=>({version:row.name.slice(1),commit:row.commit.sha,url:'https://github.com/'+officialRepository+'/tree/'+row.name})).sort((a,b)=>compareVersions(b.version,a.version));}
  async function tree(commit){if(!/^[a-f0-9]{40}$/.test(commit))updateFail('Revisão oficial inválida.');const result=await request('https://api.github.com/repos/'+officialRepository+'/git/trees/'+commit+'?recursive=1');if(result.truncated||!Array.isArray(result.tree)||result.tree.length>4096)updateFail('A árvore da versão está incompleta ou excede o limite suportado.');const files={};for(const row of result.tree){if(row.type==='tree')continue;if(row.type!=='blob'||!['100644','100755'].includes(row.mode)||!publicReleasePath(row.path)||!/^[a-f0-9]{40}$/.test(row.sha))updateFail('Arquivo da versão não permitido: '+String(row.path).slice(0,512));files[row.path]={sha:row.sha,mode:row.mode==='100755'?0o755:0o644};}return files;}
- async function image(version,cli=false){if(!releaseVersion(version))updateFail('Versão inválida.');const tag=(cli?'cli-':'')+version,row=await request('https://hub.docker.com/v2/repositories/'+officialImage+'/tags/'+tag);const candidates=(row.images||[]).filter(i=>i.os==='linux'&&i.architecture==='amd64'&&/^sha256:[a-f0-9]{64}$/.test(i.digest));if(candidates.length!==1)updateFail('Imagem oficial linux/amd64 não disponível para '+tag+'.',409);return {tag,digest:candidates[0].digest,reference:officialImage+'@'+candidates[0].digest};}
+ async function image(version,cli=false){if(!releaseVersion(version))updateFail('Versão inválida.');const arch=releaseArchitecture(architecture),tag=(cli?'cli-':'')+version,row=await request('https://hub.docker.com/v2/repositories/'+officialImage+'/tags/'+tag);const candidates=(row.images||[]).filter(i=>i.os==='linux'&&i.architecture===arch&&/^sha256:[a-f0-9]{64}$/.test(i.digest));if(candidates.length!==1)updateFail('Imagem oficial linux/'+arch+' não disponível para '+tag+'.',409);return {tag,architecture:arch,digest:candidates[0].digest,reference:officialImage+'@'+candidates[0].digest};}
  async function archive(commit,files){const body=await request('https://api.github.com/repos/'+officialRepository+'/tarball/'+commit,{json:false,limit:48*1024*1024});return parseReleaseArchive(body,files);}
  return {tags,tree,image,archive};
 }

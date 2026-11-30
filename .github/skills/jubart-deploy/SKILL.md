@@ -17,10 +17,10 @@ Identifique o host, o diretório da instalação, a versão desejada e se o pedi
 
 Consulte as [tags no Docker Hub](https://hub.docker.com/r/paulo2021/jubart/tags) e a tag correspondente `vX.Y.Z` no GitHub. Não presuma que `latest` existe nem escolha uma atualização somente pelo número maior. Respeite a versão pedida e verifique sua disponibilidade; se o usuário pedir a mais recente, consulte as versões estáveis publicadas nos dois lugares.
 
-Para a versão selecionada, por exemplo `1.4.0`:
+Para a versão selecionada, por exemplo `1.5.0`:
 
 ```bash
-JUBART_VERSION=1.4.0
+JUBART_VERSION=1.5.0
 docker buildx imagetools inspect "paulo2021/jubart:$JUBART_VERSION"
 docker buildx imagetools inspect "paulo2021/jubart:$JUBART_VERSION" --format '{{json .Image}}'
 git ls-remote --tags https://github.com/paulo-leo/jubart.git "refs/tags/v$JUBART_VERSION" "refs/tags/v$JUBART_VERSION^{}"
@@ -28,7 +28,9 @@ git ls-remote --tags https://github.com/paulo-leo/jubart.git "refs/tags/v$JUBART
 
 Registre o digest do manifesto, plataforma e versão/revisão dos labels OCI quando disponíveis. A saída `.Image` permite verificar a plataforma e os labels sem baixar todas as camadas; em imagens multiarch, examine cada plataforma. Não invente um digest, label ausente ou prova de assinatura. Falha de rede/autenticação não comprova ausência da tag.
 
-Confira sistema/arquitetura (`uname -s`, `uname -m`), cliente Docker, acesso ao daemon (`docker info`), shell e os utilitários requeridos pelo `install.sh` da versão escolhida. **Da versão 1.2.0 em diante, Python, Node.js, Compose, Buildx, certificados e dados de fuso da CLI vêm em `paulo2021/jubart:cli-X.Y.Z`; não exija sua instalação no host.** Consulte também o manifesto da tag `cli-X.Y.Z` indicada em `config/cli-image`. Em releases anteriores, siga os requisitos daquela versão, que incluem Python no host. Use `docker context show` para confirmar o destino Docker. O instalador atual precisa do daemon local por socket Unix e das rotas desse mesmo host; não o execute contra um contexto Docker remoto. A plataforma atualmente validada é `linux/amd64`; não apresente ARM64 ou Windows/WSL como suportados sem validação dessa versão.
+Confira sistema/arquitetura (`uname -s`, `uname -m`), cliente Docker, acesso ao daemon (`docker info`), shell e os utilitários requeridos pelo `install.sh` da versão escolhida. **Da versão 1.2.0 em diante, Python, Node.js, Compose, Buildx, certificados e dados de fuso da CLI vêm em `paulo2021/jubart:cli-X.Y.Z`; não exija sua instalação no host.** Consulte também o manifesto da tag `cli-X.Y.Z` indicada em `config/cli-image`. Em releases anteriores, siga os requisitos daquela versão, que incluem Python no host. Use `docker context show` para confirmar o destino Docker. O instalador precisa do daemon local por socket Unix e das rotas desse mesmo host; não o execute contra um contexto Docker remoto. A publicação 1.5.0 prevê Linux AMD64 e ARM64; confirme a plataforma nas duas imagens e os testes da tag antes de escolhê-la. Releases anteriores podem oferecer somente AMD64; não force emulação para declarar suporte nativo.
+
+Em Windows/macOS, escolha o fluxo de desenvolvimento do [guia desktop](https://github.com/paulo-leo/jubart/blob/main/docs/desktop.md): Ubuntu dedicado no WSL2 ou OrbStack, com Docker e Jubart no mesmo Linux. Confira o provedor e o preflight antes de instalar; não reutilize uma distro/máquina desconhecida. Testes de contratos não comprovam a instalação completa nesse computador. Produção continua exclusivamente em Linux. O terminal do host e as métricas referem-se ao Linux de desenvolvimento; o instalador não cria chaves MCP nem habilita o agente de terminal.
 
 O download público não exige o token do publicador. Nunca solicite `DOCKERHUB_TOKEN` do projeto para instalar o Jubart. Em limites/autenticação do Hub, use apenas credenciais que o usuário configure no próprio ambiente, sem colá-las na conversa.
 

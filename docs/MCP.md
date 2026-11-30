@@ -407,6 +407,8 @@ jubart --root /caminho/jubart host-agent
 
 O agente usa Bash e os utilitários Linux `script`, `setsid`, `base64` e `stat`, sem Python ou Node no host. Funciona em Linux/WSL e mantém um PTY real na pasta cadastrada. Não é um sandbox: os comandos têm o acesso do usuário que iniciou o agente e podem alterar seus arquivos/processos. Nenhum privilégio de root é concedido pelo MCP. Para uma VPS, mantenha o agente em um serviço do próprio usuário. A ponte e saídas privadas ficam em `.jubart-host-agent/` (diretório 0700, ignorado pelo Git).
 
+Nos [instaladores desktop](desktop.md), o agente e o terminal do host executam no Ubuntu dedicado do WSL2/OrbStack. Não são um terminal nativo do Windows/macOS; métricas de host também representam esse Linux. O instalador não cria chaves MCP nem habilita automaticamente o agente.
+
 As ferramentas são anunciadas apenas para chaves com `terminal.host`:
 
 - `jubart_host_shell_open`: `{app, requestId}`; retorna `sessionId`, diretório e usuário do agente. UUID repetido não abre outro shell.
