@@ -99,3 +99,17 @@ test('atualização ARM64: preserva serviços e recusa imagem AMD64 antes de tro
  const wrong=await fixture(t,{architecture:'arm64',imageArchitecture:'amd64'}),plan=await wrong.updates.preview(newVersion),request=await wrong.updates.apply({planId:plan.planId},'admin');
  await wrong.worker(request.job);assert.equal((await wrong.maintenance.read()).job.state,'error');assert.equal(wrong.calls.some(args=>args.includes('up')),false);assert.equal(wrong.version(),oldVersion);
 });
+test('catálogo verifica painel e CLI no Docker Hub sem aplicar e preserva falhas como desconhecidas',async t=>{
+ const f=await fixture(t),checked=await f.updates.check({verifyImages:true});
+ assert.equal(checked.imageVerification.fromVersion,oldVersion);assert.equal(checked.imageVerification.complete,true);
+ assert.equal(checked.imageVerification.releases[0].published,true);assert.equal(checked.imageVerification.releases[0].panel.digest,digest);assert.equal(checked.imageVerification.releases[0].cli.digest,cliDigest);
+ assert.equal(f.calls.some(args=>['pull','create','start'].includes(args[0])),false);
+ f.source.image=async()=>{throw Object.assign(Error('Origem temporariamente indisponível.'),{status:502});};
+ const failed=await f.updates.check({verifyImages:true});assert.equal(failed.imageVerification.releases[0].published,false);assert.equal(failed.imageVerification.releases[0].cli.state,'unknown');
+});
+test('resultado de atualização permanece consultável depois de outra manutenção',async t=>{
+ const f=await fixture(t),plan=await f.updates.preview(newVersion),{job}=await f.updates.apply({planId:plan.planId},'mcp:test',{mcp:{keyId:'a'.repeat(16),requestId:'test-request'}});
+ await f.worker(job);assert.equal((await f.maintenance.readJob(job.id)).state,'success');assert.equal((await f.maintenance.readJob(job.id)).mcp.keyId,'a'.repeat(16));
+ await fs.writeFile(path.join(f.root,'.panel-state/panel-maintenance/state.json'),JSON.stringify({id:'9'.repeat(32),state:'success',kind:'panel'}));
+ assert.equal((await f.maintenance.readJob(job.id)).state,'success');
+});

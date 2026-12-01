@@ -191,7 +191,7 @@ A estrutura permite combinar aplicações PHP, processos Node.js e sites estáti
 
 **Windows e macOS para desenvolvimento:** use os [instaladores desktop](docs/desktop.md). Eles preparam Ubuntu 24.04 dedicado no WSL2/OrbStack e encaminham o comando global `jubart` para esse Linux. Produção continua exclusivamente em Linux, pelo procedimento abaixo. A versão 1.5.0 inclui instaladores e publicação AMD64/ARM64; a instalação completa em WSL2/OrbStack ainda exige validação no computador de destino. A release anterior `1.4.0` permanece AMD64.
 
-Use Linux AMD64 ou ARM64 com **Docker Engine e acesso ao daemon local por socket Unix**, shell POSIX e ferramentas usuais (`readlink`, `stat`, `mktemp`, `mkfifo`, `id`, `ln`). Git é necessário para clonar/atualizar; Bash é usado pelo atalho `jubart dir`. **Python, Node.js, Compose, Buildx, certificados e dados de fuso da CLI vêm na imagem `paulo2021/jubart:cli-1.5.0`**. Não precisam ser instalados no host para executar `jubart` ou o instalador. O primeiro uso baixa a imagem; um checkout de desenvolvimento pode construir o runtime localmente com Docker e `tar`.
+Use Linux AMD64 ou ARM64 com **Docker Engine e acesso ao daemon local por socket Unix**, shell POSIX e ferramentas usuais (`readlink`, `stat`, `mktemp`, `mkfifo`, `id`, `ln`). Git é necessário para clonar/atualizar; Bash é usado pelo atalho `jubart dir`. **Python, Node.js, Compose, Buildx, certificados e dados de fuso da CLI vêm na imagem `paulo2021/jubart:cli-1.6.0`**. Não precisam ser instalados no host para executar `jubart` ou o instalador. O primeiro uso baixa a imagem; um checkout de desenvolvimento pode construir o runtime localmente com Docker e `tar`.
 
 Em Ubuntu/Debian, para os utilitários do host:
 
@@ -4185,7 +4185,7 @@ Para aplicar a atualização visual, execute `sudo docker compose up -d --build 
 
 ### Versão do painel
 
-A versão atual do Jubart é `1.5.0`. Ela aparece na CLI e ao lado do logo na barra lateral do painel, inclusive para contas com acesso limitado. A fonte única é o campo `version` de `docker/panel/package.json`, também usado na identificação do servidor MCP. Ela é incorporada à interface durante o build, não é uma configuração do `.env`.
+A versão atual do Jubart é `1.6.0`. Ela aparece na CLI e ao lado do logo na barra lateral do painel, inclusive para contas com acesso limitado. A fonte única é o campo `version` de `docker/panel/package.json`, também usado na identificação do servidor MCP. Ela é incorporada à interface durante o build, não é uma configuração do `.env`.
 
 Para registrar uma nova versão, use `npm --prefix docker/panel version 1.1.1 --no-git-tag-version` (substitua pela versão desejada). O comando atualiza também o lockfile. Depois execute `sudo docker compose up -d --build --no-deps panel` e recarregue o navegador. Use o padrão MAJOR.MINOR.PATCH: correção incrementa PATCH; funcionalidade compatível incrementa MINOR; mudança incompatível incrementa MAJOR. Essa identificação é do Jubart e não altera versões das imagens ou das aplicações hospedadas.
 
@@ -4835,3 +4835,16 @@ A versão 1.4.0 inclui consultas SQL somente leitura pelas conexões salvas do p
 ### Novidades do Jubart 1.5.0
 
 Instaladores de desenvolvimento preparam Ubuntu 24.04 dedicado no WSL2 (Windows) ou OrbStack (macOS), com comando global `jubart` e atalhos `desktop start`, `stop`, `status` e `shell`. O pipeline testa e publica painel e CLI em Linux AMD64 e ARM64; o atualizador seleciona e valida a arquitetura antes de aplicar. Produção continua em Linux, sem migração automática de aplicações, dados ou instalações existentes. Consulte os [requisitos, limites e roteiro de teste desktop](docs/desktop.md).
+
+### Atualização oficial pelo MCP
+
+O código oferece `jubart_updates_check` para conferir GitHub e Docker Hub e `jubart_updates_read` para versões/histórico em cache, com permissão read. Aplicar exige execute + `jubart.update`, prévia por `jubart_update_plan` e execução por `jubart_update_execute` com planId e UUID idempotente. Retorno usa `jubart.rollback` e `jubart_rollback_plan/execute`. O estado persiste para consulta após a reconexão por `operation_status`; somente o painel é recriado, preservando aplicações, bancos, filas, proxy e volumes. Veja o [procedimento e os limites](docs/official-updates.md#acesso-pelo-mcp).
+
+### Permissões de chaves MCP existentes
+
+Em **Conexão MCP → Chaves de API → Editar permissões**, o administrador pode conceder ou retirar leitura, execução e ações específicas pelos switches, mantendo o mesmo token e sua validade. A confirmação mostra as diferenças; edições concorrentes são bloqueadas e o antes/depois fica na auditoria. Chaves expiradas/revogadas não são reativadas. Reconecte o cliente para atualizar suas ferramentas. Consulte os [detalhes e efeitos em sessões existentes](docs/MCP.md#editar-permissões-mantendo-o-token).
+
+
+### Novidades do Jubart 1.6.0
+
+A conexão MCP pode ser exportada na criação da chave como JSON ou código compacto, com projeto, endereço e credencial original. Administradores podem editar permissões de chaves ativas preservando token e validade. O MCP também consulta versões oficiais no GitHub/Docker Hub e pode planejar/aplicar atualizações ou retorno conforme concessões explícitas. As formas atuais de conexão continuam funcionando; o importador de perfis precisa aceitar o formato Jubart. Consulte o [contrato de conexão](docs/MCP.md#exportar-uma-conexão-para-outra-ferramenta) e o [prompt para atualizar seu aplicativo MCP](docs/mcp-client-update-prompt.md).

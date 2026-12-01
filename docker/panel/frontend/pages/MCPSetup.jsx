@@ -30,8 +30,9 @@ function Pane({id,view,children}){
  return <section className="mcp-view" role="tabpanel" id={'mcp-page-panel-'+id} aria-labelledby={'mcp-page-tab-'+id} hidden={view!==id}>{children}</section>;
 }
 
-export function MCPSetup({view='connect',onCreate,onNavigate}){
- const [address,setAddress]=useState(location.origin),[client,setClient]=useState('vscode'),[category,setCategory]=useState('all'),[search,setSearch]=useState(''),[selected,setSelected]=useState('health'),[format,setFormat]=useState('mcp');
+export function MCPSetup({view='connect',onCreate,onNavigate,address,onAddressChange}){
+ const setAddress=onAddressChange;
+ const [client,setClient]=useState('vscode'),[category,setCategory]=useState('all'),[search,setSearch]=useState(''),[selected,setSelected]=useState('health'),[format,setFormat]=useState('mcp');
  const [docTab,setDocTab]=useState('files'),[pluginMarkdown,setPluginMarkdown]=useState(''),[pluginError,setPluginError]=useState(''),[pluginRetry,setPluginRetry]=useState(0);
  useEffect(()=>{
   if(view!=='docs'||docTab!=='plugin'||pluginMarkdown)return;

@@ -44,6 +44,16 @@ As consultas usam HTTPS e validam certificados. O cliente de consulta respeita a
 
 Catálogo, preparação, histórico e backups ficam em `.panel-state/official-updates/`, com arquivos privados. O estado da operação continua em `.panel-state/panel-maintenance/`. Os logs ocultam valores conhecidos de credenciais do ambiente. Preserve esses diretórios em seus backups e planeje espaço para os arquivos de retorno; não apague um backup necessário à recuperação.
 
+## Acesso pelo MCP
+
+O MCP oferece `jubart_updates_read` e `jubart_updates_check` com `read`. A primeira consulta o cache; a segunda verifica GitHub e Docker Hub para painel e CLI da arquitetura em execução, sem pull ou reinício. A consulta externa cobre até cinco releases recentes da mesma versão principal e compartilha cache por 30 segundos. Falha de rede, imagem não verificada ou cobertura incompleta mantém disponibilidade desconhecida; não conclua que não existe atualização.
+
+Para aplicar, conceda **execute + jubart.update** à chave. Use `jubart_update_plan` com a versão explícita e depois `jubart_update_execute` com a mesma versão, `planId` e `requestId` UUID. A prévia pertence à chave, dura 15 minutos e exige revisão dos conflitos/impactos. Retorno usa `jubart_rollback_plan/execute` e **execute + jubart.rollback**, com o backup da última atualização oficial.
+
+A execução segue as mesmas proteções descritas nesta página. Somente o painel é recriado; a conexão MCP pode cair. Após reconectar, consulte `operation_status` pelo ID `maintenance-*` retornado. Os recibos persistem e impedem nova execução com o mesmo UUID, mesmo depois de reinício. Preserve UUID/payload nos retries; erro/unknown exige conferir manutenção e versões antes de outra intenção. Os resultados por ID continuam disponíveis após uma manutenção posterior, sem expor a saída bruta do executor. Se a versão de retorno ainda não incluir as ferramentas MCP de atualização, consulte o resultado na manutenção do painel com acesso autorizado; não repita a alteração por outro UUID.
+
+As chaves existentes mantêm suas concessões; as novas ações aparecem nos switches da página Conexão MCP. Isso não concede acesso às rotas administrativas por cookie nem autoriza atualizar outra instalação ou o sistema operacional. Consulte os [exemplos da Skill MCP](../.github/skills/jubart-mcp/references/api.md#atualização-oficial-pelo-mcp).
+
 ## Operações locais
 
 A guia **Operações locais** mantém a recompilação do código já instalado e a inicialização geral dos serviços. Essas operações não são o mecanismo de atualização oficial. **Iniciar serviços** continua podendo recriar aplicações e bancos conforme o Compose, e exige confirmação separada.

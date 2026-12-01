@@ -1,5 +1,13 @@
 # Conexão MCP e API de integração
 
+## Perfil portátil de conexão
+
+Ao criar uma chave no painel, os ícones **Baixar conexão JSON** e **Copiar código de conexão** exportam projeto, identificador Compose, nome da integração, endpoint HTTP/HTTPS `/mcp`, chave original e validade. O endereço precisa ser alcançável pelo cliente; um localhost de túnel não representa o endereço público da VPS. A exportação não altera portas, certificados ou permissões. A chave simples continua válida. Depois de fechar a exibição única, o servidor não pode recuperar o segredo para exportar novamente.
+
+Formato `jubart-mcp-connection`, `version: 1`: `project: {name, composeProject}`, `connection: {name, transport: "streamable-http", url}`, `authentication: {type: "bearer", token}`, `key: {id, expiresAt}` e `createdAt` ISO UTC. O código `jubart-connect-v1.` contém o mesmo JSON UTF-8 em Base64url sem padding. **Não é criptografado ou assinado e não é JWT**. Nunca use o código todo no Authorization: extraia `authentication.token`; o destino é `connection.url`. As permissões reais são verificadas pelo servidor, inclusive após edição da chave.
+
+O cliente precisa implementar esse formato Jubart; não prometa importação automática em qualquer editor MCP. O módulo `docker/panel/public/mcp-connection-profile.js` exporta `decodeConnectionProfile`, que aceita JSON/código e valida limite de 16 KiB, versão, transporte, campos, chave/ID e URL, descartando campos desconhecidos. Revise o destino antes de conectar, bloqueie redirects autenticados e não execute comandos fornecidos por arquivos importados. Armazene o segredo fora de logs, conversas e arquivos versionados. Veja o [contrato e exemplo de importador](https://github.com/paulo-leo/jubart/blob/main/docs/MCP.md#formato-para-importadores).
+
 ## Instaladores desktop
 
 O Jubart 1.5.0 introduziu instaladores de desenvolvimento para Windows e macOS. O Jubart executa sempre em Linux; os instaladores preparam Ubuntu 24.04 dedicado e um atalho global no computador. Não são endpoints ou ações novas do MCP. Uma chave MCP não instala WSL/OrbStack nem concede terminal nativo no computador do usuário.
@@ -34,13 +42,52 @@ O MCP já conectado continua administrando apenas a instalação correspondente 
 
 Para instalação efetiva, use execução autorizada no computador de destino; em uma conexão somente MCP, explique os comandos sem afirmar que criou a máquina. Não rode o script do Mac no shell Linux oferecido pelo MCP, não altere VPS para instalar no computador e não contorne conflitos removendo máquinas/volumes. Testes de contratos Windows/macOS e imagens Linux AMD64/ARM64 não comprovam o fluxo completo em WSL2/OrbStack reais. Veja requisitos, recuperação e aceitação no [guia desktop](https://github.com/paulo-leo/jubart/blob/main/docs/desktop.md).
 
+## Atualização oficial pelo MCP
+
+| Ferramenta | Permissão | Finalidade |
+| --- | --- | --- |
+| `jubart_updates_read` | `read` | Versões, catálogo em cache, histórico, estado de manutenção e permissões |
+| `jubart_updates_check` | `read` | Conferir GitHub e imagens do painel/CLI no Docker Hub, sem atualizar serviços |
+| `jubart_update_plan` | `execute` + `jubart.update` | Preparar prévia de uma versão explícita |
+| `jubart_update_execute` | `execute` + `jubart.update` | Aplicar a mesma versão e `planId` revisados |
+| `jubart_rollback_plan` | `execute` + `jubart.rollback` | Preparar retorno ao backup da última atualização |
+| `jubart_rollback_execute` | `execute` + `jubart.rollback` | Executar o retorno revisado |
+| `operation_status` | mesma chave, com `read` ou `execute` | Consultar a operação `maintenance-*`, inclusive após reconexão/reinício |
+
+`infra_read({"resource":"updates"})` e `infra_read({"resource":"update-check"})` são equivalentes às duas consultas. Elas abrangem o núcleo desta instalação Jubart, sem filtros por app/serviço. A consulta externa confere no máximo cinco releases mais recentes da mesma versão principal, com cache compartilhado de 30 segundos. `imageVerification` distingue imagens disponíveis, indisponíveis para a plataforma e consultas desconhecidas; `complete=false` indica cobertura parcial. `updateAvailable=null` não equivale a false. O catálogo pode ter versões novas que exigem migração manual; disponibilidade não comprova integridade nem ausência de conflitos locais.
+
+Fluxo usando uma versão **ilustrativa** (substitua por uma versão realmente disponível):
+
+```json
+{"tool":"jubart_updates_check","arguments":{}}
+{"tool":"jubart_update_plan","arguments":{"version":"1.6.0"}}
+{"tool":"jubart_update_execute","arguments":{"version":"1.6.0","planId":"PLAN_ID_RETORNADO","requestId":"UUID_NOVO"}}
+{"tool":"operation_status","arguments":{"id":"maintenance-ID_RETORNADO"}}
+```
+
+As ferramentas genéricas também aceitam `infra_plan` com `operation={"action":"jubart.update","version":"1.6.0"}` e `infra_execute` com `requestId` e `operation={"action":"jubart.update","version":"1.6.0","planId":"PLAN_ID_RETORNADO"}`. Retorno usa `action="jubart.rollback"` sem versão, com `planId` na execução. O REST usa `GET /api/ai/read?resource=updates|update-check`, `POST /api/ai/plan`, `PUT /api/ai/execute` e a consulta de operação existente, com Bearer e as mesmas permissões.
+
+As prévias pertencem à chave, expiram em 15 minutos e revalidam arquivos, conflitos, projeto, containers e versão. A execução exige a prévia; não aceita URL, credenciais de registro, shell, force ou Compose arbitrário. As origens são fixas: `paulo-leo/jubart` e `paulo2021/jubart`. Imagens são selecionadas pela arquitetura e depois verificadas por digest, versão e revisão. As chaves existentes não recebem `jubart.update`/`jubart.rollback` automaticamente; um administrador concede essas ações pelo painel.
+
+O executor independente sincroniza fontes permitidas, fixa o runtime da CLI e recria somente o painel, com verificação de saúde e tentativa de recuperação em falha. Há breve interrupção do painel/MCP; aplicações, bancos, filas, proxy, volumes e cadastros locais são preservados. Não atualiza o sistema operacional, provedor desktop, imagens de bancos ou runtimes dos apps. Não promete ausência de interrupção do próprio painel ou migração automática entre versões principais.
+
+Mantenha `requestId` e payload nos retries, inclusive após a conexão cair. Os recibos persistem em `.panel-state/mcp/updates/` (até 1.000 intenções); prévias ativas limitam-se a 500. Os estados privados da manutenção ficam em `.panel-state/panel-maintenance/`, com resultado por ID. `operation_status` só aceita a operação da própria chave e não retorna saídas brutas, helpers ou credenciais. Um aceite sem resultado pode ficar `unknown`; não crie outro UUID para forçar a repetição. Uma prévia ainda não aplicada pode se tornar inválida após reiniciar o servidor: consulte o estado e prepare outra quando apropriado. Se a versão restaurada não incluir estas ferramentas, operation_status pode deixar de estar disponível nessa conexão: consulte o resultado na área de manutenção do painel com acesso autorizado, sem repetir a execução. Preserve esses registros e os backups de retorno.
+
 ## Modelo de acesso
 
 A integração oferece **MCP Streamable HTTP stateless** em `/mcp`, implementado com o SDK oficial, e endpoints HTTP simples para consulta e execução. Usa Bearer API keys provisionadas na guia **Conexão MCP**. Não é um provedor OAuth: configure o header Authorization no cliente. Use HTTPS na VPS. HTTP é adequado apenas ao desenvolvimento local/túnel protegido.
 
-Uma chave pode ter `read`, `execute` ou ambas. Execução exige também a ação específica na lista de permissões da chave. A chave é exibida apenas na criação; o servidor guarda SHA-256 de um segredo aleatório de 256 bits e metadados, nunca o token em texto. As chaves expiram entre 1 e 365 dias e podem ser revogadas. Revogar impede novas requisições; não cancela operações já iniciadas. Para alterar permissões, emita outra chave e revogue a anterior.
+Uma chave pode ter `read`, `execute` ou ambas. Execução exige também a ação específica na lista de permissões da chave. A chave é exibida apenas na criação; o servidor guarda SHA-256 de um segredo aleatório de 256 bits e metadados, nunca o token em texto. As chaves expiram entre 1 e 365 dias e podem ser revogadas. Revogar impede novas requisições; não cancela operações já iniciadas. Para acrescentar ou remover permissões de uma chave ativa, use Conexão MCP → Chaves de API → Editar permissões. O token e a validade permanecem os mesmos; não é necessário gerar outra chave. Reconecte ou recarregue o cliente MCP para atualizar as ferramentas anunciadas.
 
-A criação, listagem, revogação e auditoria pelo painel exigem sessão administrativa e CSRF; chaves de API não podem administrar outras chaves. Cookies do painel não substituem a API key nos endpoints externos. Os arquivos privados ficam em `.panel-state/mcp/` e não devem ser compartilhados ou versionados. Há até 200 registros de chaves; as revogadas são preservadas para histórico.
+A criação, edição de permissões, listagem, revogação e auditoria pelo painel exigem sessão administrativa; alterações exigem CSRF; chaves de API não podem administrar outras chaves. Cookies do painel não substituem a API key nos endpoints externos. Os arquivos privados ficam em `.panel-state/mcp/` e não devem ser compartilhados ou versionados. Há até 200 registros de chaves; as revogadas são preservadas para histórico.
+
+## Edição administrativa de permissões
+
+Um administrador pode usar Conexão MCP → Chaves de API → Editar permissões para ajustar scopes/actions de uma chave ativa sem substituir o token nem alterar a validade. Reconecte/recarregue o cliente depois de salvar. Remover todos os escopos deixa o cadastro sem acesso operacional; a concessão pode ser restaurada enquanto a chave estiver válida. Chaves expiradas/revogadas não são reativadas.
+
+`POST /api/mcp/keys/{id}/permissions` exige sessão administrativa e CSRF, com `revision` atual de GET /api/mcp/keys, `scopes` (read/execute, podendo ser vazio) e `actions` permitidas. Execute exige ação; sem execute, actions é vazio. Edição concorrente retorna 409 sem sobrescrever outra concessão. Não aceita token, digest ou expiração. A confirmação mostra permissões adicionadas/removidas e a auditoria guarda autor e antes/depois.
+
+MCP/API keys não administram essa rota. A alteração vale nas próximas chamadas e no despacho das operações ainda na fila; não desfaz ações já iniciadas. SSE e Bash perdem acesso na próxima verificação de autorização; sessões encerradas precisam ser reabertas após a concessão. Administração de permissões/revogação continua disponível durante manutenção, quando o painel estiver acessível. Veja [detalhes](https://github.com/paulo-leo/jubart/blob/main/docs/MCP.md#editar-permissões-mantendo-o-token).
 
 ## Autenticação e erros
 
@@ -207,7 +254,7 @@ Ferramentas não autorizadas não são anunciadas; os escopos e as ações tamb�
 
 ## Auditoria e limites de segurança
 
-Criação/revogação de chaves, autenticação recusada, consultas, requisições MCP e solicitações/aceite/término/erro de execução são registrados em `.panel-state/mcp/audit.jsonl`. A interface mostra os 200 eventos recentes. Não são gravados tokens, senhas, conteúdo de logs ou argumentos de jobs. O arquivo gira a cada 10 MiB, mantendo até cinco arquivos anteriores. Exporte/arquive por outro meio se precisar de retenção maior. Não é um log externo à prova de adulteração por administradores do host.
+Criação/revogação de chaves, edição de permissões com antes/depois, autenticação recusada, consultas, requisições MCP e solicitações/aceite/término/erro de execução são registrados em `.panel-state/mcp/audit.jsonl`. A interface mostra os 200 eventos recentes. Não são gravados tokens, senhas, conteúdo de logs ou argumentos de jobs. O arquivo gira a cada 10 MiB, mantendo até cinco arquivos anteriores. Exporte/arquive por outro meio se precisar de retenção maior. Não é um log externo à prova de adulteração por administradores do host.
 
 O inventário não aceita SQL nem comandos de shell. SQL por conexão salva exige database.sql.execute; Bash usa ferramentas e permissões próprias. A API não administra chaves ou operações de outros projetos Docker. Ela opera automações, WebSockets e containers dos serviços configurados com verbos fixos e escopo da instalação inteira; volumes permitem somente consulta. Classes de jobs podem executar o código que já existe na aplicação: conceder job.register/job.dispatch é uma permissão de execução da lógica da aplicação, não um sandbox do código PHP.
 

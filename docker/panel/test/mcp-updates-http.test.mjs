@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {once} from 'node:events';
+import {randomUUID} from 'node:crypto';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import {createPanel} from '../server.mjs';
+
+test('MCP/REST updates: descoberta por permissão, consulta das duas origens e execução exige prévia',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'jubart-mcp-updates-http-')),calls=[],sources=[];
+ await fs.mkdir(path.join(root,'docker/panel'),{recursive:true});await fs.writeFile(path.join(root,'docker/panel/package.json'),JSON.stringify({version:'1.5.0'}));
+ await fs.writeFile(path.join(root,'.env'),'APP_DOMAIN=localhost\nAPP_DIRECTORY=/projects/main\nDB_PASSWORD=must-never-leak-password\n');
+ const source={tags:async()=>{sources.push('github');return [{version:'1.5.1',commit:'a'.repeat(40)},{version:'1.5.0',commit:'b'.repeat(40)}];},image:async(version,cli)=>{sources.push(cli?'dockerhub-cli':'dockerhub-panel');return {tag:(cli?'cli-':'')+version,architecture:process.arch==='arm64'?'arm64':'amd64',digest:'sha256:'+'c'.repeat(64),reference:'paulo2021/jubart@sha256:'+'c'.repeat(64)};}};
+ const server=createPanel({root,username:'admin',password:'Mcp-updates-Test-Password-123',updateSource:source,executor:async(_,args)=>{calls.push(args);return {stdout:'[]'};}});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await new Promise(resolve=>setTimeout(resolve,100));await fs.rm(root,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ const login=await fetch(base+'/api/login',{method:'POST',body:JSON.stringify({username:'admin',password:'Mcp-updates-Test-Password-123'})});
+ const csrf=(await login.json()).csrf,admin={Cookie:login.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':csrf,'Content-Type':'application/json'};
+ async function key(scopes,actions=[]){const response=await fetch(base+'/api/mcp/keys',{method:'POST',headers:admin,body:JSON.stringify({name:'updates-test',scopes,actions})});assert.equal(response.status,201);return response.json();}
+ const reader=await key(['read']),updater=await key(['execute'],['jubart.update']);
+ const bearer=token=>({Authorization:'Bearer '+token,'Content-Type':'application/json'});
+ const client=new Client({name:'updates-reader',version:'1'});await client.connect(new StreamableHTTPClientTransport(new URL(base+'/mcp'),{requestInit:{headers:bearer(reader.token)}}));t.after(()=>client.close());
+ const tools=(await client.listTools()).tools.map(tool=>tool.name);
+ assert.ok(tools.includes('jubart_updates_read'));assert.ok(tools.includes('jubart_updates_check'));assert.equal(tools.includes('jubart_update_execute'),false);
+ const result=await client.callTool({name:'jubart_updates_check',arguments:{}});assert.equal(result.isError,undefined);
+ const checked=JSON.parse(result.content[0].text);assert.equal(checked.latestPublished,'1.5.1');assert.equal(checked.updateAvailable,true);assert.deepEqual(sources,['github','dockerhub-panel','dockerhub-cli']);
+ assert.doesNotMatch(JSON.stringify(checked),/must-never-leak-password/);assert.equal(checked.operations['jubart.update'].allowed,false);
+ const cached=await fetch(base+'/api/ai/read?resource=updates',{headers:bearer(reader.token)});assert.equal(cached.status,200);assert.equal((await cached.json()).latestPublished,'1.5.1');
+ assert.equal((await fetch(base+'/api/ai/read?resource=updates&app=main',{headers:bearer(reader.token)})).status,400);
+ const payload={requestId:randomUUID(),operation:{action:'jubart.update',version:'1.5.1'}};
+ assert.equal((await fetch(base+'/api/ai/execute',{method:'PUT',headers:bearer(reader.token),body:JSON.stringify(payload)})).status,403);
+ const executeClient=new Client({name:'updates-executor',version:'1'});await executeClient.connect(new StreamableHTTPClientTransport(new URL(base+'/mcp'),{requestInit:{headers:bearer(updater.token)}}));t.after(()=>executeClient.close());
+ const allowed=(await executeClient.listTools()).tools.map(tool=>tool.name);assert.ok(allowed.includes('jubart_update_plan'));assert.ok(allowed.includes('jubart_update_execute'));assert.equal(allowed.includes('jubart_rollback_execute'),false);assert.equal(allowed.includes('jubart_updates_check'),false);
+ const missing=await fetch(base+'/api/ai/execute',{method:'PUT',headers:bearer(updater.token),body:JSON.stringify(payload)});assert.equal(missing.status,400);
+ const injection=await fetch(base+'/api/ai/execute',{method:'PUT',headers:bearer(updater.token),body:JSON.stringify({...payload,operation:{action:'jubart.update',version:'https://unwanted.invalid/payload',force:true}})});assert.equal(injection.status,400);
+ assert.equal(calls.some(args=>args.some(arg=>['pull','up','create','start','stop','restart','build'].includes(arg))),false);
+});

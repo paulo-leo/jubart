@@ -4,9 +4,62 @@
 
 A integração oferece **MCP Streamable HTTP stateless** em `/mcp`, implementado com o SDK oficial, e endpoints HTTP simples para consulta e execução. Usa Bearer API keys provisionadas na guia **Conexão MCP**. Não é um provedor OAuth: configure o header Authorization no cliente. Use HTTPS na VPS. HTTP é adequado apenas ao desenvolvimento local/túnel protegido.
 
-Uma chave pode ter `read`, `execute` ou ambas. Execução exige também a ação específica na lista de permissões da chave. A chave é exibida apenas na criação; o servidor guarda SHA-256 de um segredo aleatório de 256 bits e metadados, nunca o token em texto. As chaves expiram entre 1 e 365 dias e podem ser revogadas. Revogar impede novas requisições e encerra as sessões de Bash na próxima verificação de permissão; outras operações já iniciadas não são canceladas. Para alterar permissões, emita outra chave e revogue a anterior.
+Uma chave pode ter `read`, `execute` ou ambas. Execução exige também a ação específica na lista de permissões da chave. A chave é exibida apenas na criação; o servidor guarda SHA-256 de um segredo aleatório de 256 bits e metadados, nunca o token em texto. As chaves expiram entre 1 e 365 dias e podem ser revogadas. Revogar impede novas requisições e encerra as sessões de Bash na próxima verificação de permissão; outras operações já iniciadas não são canceladas. Para acrescentar ou remover permissões de uma chave ativa, use Conexão MCP → Chaves de API → Editar permissões. O token e a validade permanecem os mesmos; não é necessário gerar outra chave. Reconecte ou recarregue o cliente MCP para atualizar as ferramentas anunciadas.
 
-A criação, listagem, revogação e auditoria pelo painel exigem sessão administrativa e CSRF; chaves de API não podem administrar outras chaves. Cookies do painel não substituem a API key nos endpoints externos. Os arquivos privados ficam em `.panel-state/mcp/` e não devem ser compartilhados ou versionados. Há até 200 registros de chaves; as revogadas são preservadas para histórico.
+A criação, edição de permissões, listagem, revogação e auditoria pelo painel exigem sessão administrativa; alterações exigem CSRF; chaves de API não podem administrar outras chaves. Cookies do painel não substituem a API key nos endpoints externos. Os arquivos privados ficam em `.panel-state/mcp/` e não devem ser compartilhados ou versionados. Há até 200 registros de chaves; as revogadas são preservadas para histórico.
+
+## Exportar uma conexão para outra ferramenta
+
+Ao criar uma chave em **Conexão MCP → Chaves de API**, a janela de exibição única também oferece os ícones **Baixar conexão JSON** e **Copiar código de conexão**. Informe o nome do projeto e o endereço que a outra ferramenta consegue alcançar. O identificador Compose é consultado na instalação; se Docker não responder, pode ser preenchido manualmente sem alterar configurações. O endereço inicialmente acompanha o configurado na guia Conectar.
+
+O perfil inclui projeto, URL completa do `/mcp` (IP ou domínio e porta), nome da integração, chave Bearer original e validade. Não abre portas, não configura certificados e não testa a conectividade do cliente. `localhost` só funciona no próprio computador ou com um túnel SSH disponível nele. A chave simples e a configuração atual do VS Code continuam funcionando.
+
+O JSON e o código compacto são **credenciais completas sem criptografia**. Guarde em um cofre ou armazenamento protegido, fora de repositórios e logs; compartilhe somente com o cliente escolhido. A exportação acontece no navegador, sem enviar o segredo de volta ao servidor. O servidor continua armazenando apenas o hash e não consegue reexportar uma chave depois que a janela é fechada. Para chaves antigas, mantenha o segredo já guardado ou crie outra chave; não há recuperação do token na listagem.
+
+### Formato para importadores
+
+Este é um formato de conexão Jubart, não um token JWT nem um padrão de importação de todos os clientes MCP. A ferramenta de destino deve implementar sua leitura. Estrutura de exemplo **com segredo fictício**:
+
+```json
+{
+  "format": "jubart-mcp-connection",
+  "version": 1,
+  "project": {"name": "ERP produção", "composeProject": "jubart"},
+  "connection": {"name": "Meu assistente", "transport": "streamable-http", "url": "https://painel.exemplo.com/mcp"},
+  "authentication": {"type": "bearer", "token": "<CHAVE_ORIGINAL>"},
+  "key": {"id": "<ID_DA_CHAVE>", "expiresAt": "2027-02-01T00:00:00.000Z"},
+  "createdAt": "2026-12-01T10:00:00.000Z"
+}
+```
+
+O código começa com `jubart-connect-v1.` seguido de **Base64url sem padding do JSON em UTF-8**. Decodificar revela o mesmo segredo do arquivo. Não envie o código completo como Bearer: extraia `authentication.token` e use `Authorization: Bearer <chave original>`, conectando a `connection.url` por MCP Streamable HTTP. O perfil não é assinado; os metadados não comprovam identidade ou permissões. As permissões atuais, expiração e revogação continuam sendo verificadas no servidor.
+
+O módulo compartilhado [mcp-connection-profile.js](../docker/panel/public/mcp-connection-profile.js) oferece criação, serialização, codificação e decodificação para navegadores/Node.js sem dependências. `decodeConnectionProfile(texto)` aceita JSON ou código e valida versão, estrutura, datas ISO, ID da chave, formato da credencial, URL HTTP/HTTPS sem credenciais/parâmetros e limite de 16 KiB. Campos desconhecidos são descartados, incluindo concessões de acesso declaradas no arquivo. O importador deve apresentar nome e destino para revisão antes de conectar, guardar o segredo em armazenamento protegido e impedir redirecionamentos de requisições autenticadas. Importar nunca deve executar comandos ou ampliar permissões.
+
+Exemplo dentro de um cliente que tenha o módulo e o SDK MCP instalados, com `textoImportado` lido de arquivo protegido ou campo de entrada local:
+
+```js
+const profile = decodeConnectionProfile(textoImportado);
+// Depois de o usuário revisar o destino, conecte sem registrar o perfil/token.
+await client.connect(new StreamableHTTPClientTransport(new URL(profile.connection.url), {
+  requestInit: {
+    redirect: 'error',
+    headers: {Authorization: `Bearer ${profile.authentication.token}`}
+  }
+}));
+```
+
+## Editar permissões mantendo o token
+
+Na guia **Conexão MCP → Chaves de API**, use o ícone **Editar permissões** da chave ativa. Os switches permitem dar ou retirar leitura, execução e cada ação específica. O switch de todas as ações marca/desmarca a execução em grupo; a leitura é independente. A confirmação apresenta escopos e ações concedidos/removidos.
+
+Salvar mantém identificador, prefixo, hash do token, criação e expiração. O token não é recuperado, exibido ou gerado novamente. Desmarcar todos os escopos mantém o cadastro sem acesso operacional; um administrador pode voltar a conceder permissões enquanto a chave estiver válida. Chaves expiradas ou revogadas não são reativadas por essa edição.
+
+As permissões salvas valem nas próximas chamadas e são revalidadas antes de despachar execuções ainda na fila. Operações já iniciadas não são desfeitas. Sessões Bash e SSE encerram quando sua verificação de autorização identificar o acesso removido; uma sessão já encerrada precisa ser aberta novamente após a concessão. Reconecte ou recarregue as ferramentas no cliente MCP para descobrir os acessos novos.
+
+A API administrativa é `POST /api/mcp/keys/{id}/permissions`, com sessão de administrador, CSRF e corpo `{"revision":"REVISAO_ATUAL_DA_LISTA","scopes":["read","execute"],"actions":["container.restart"]}`. Se dois administradores editarem a mesma revisão, o segundo recebe HTTP 409 e precisa reler a chave. Execução exige ao menos uma ação; sem execução, actions deve ser vazio. A API só aceita esses três campos: não altera validade, credencial ou estado de revogação. Chaves MCP não podem acessar essa rota nem alterar suas próprias concessões.
+
+A redução de permissões e a revogação continuam disponíveis pelo administrador durante a manutenção do painel, quando ele estiver acessível. A auditoria registra autor, chave e concessões anteriores/novas, sem o token.
 
 ## Autenticação e erros
 
@@ -236,7 +289,7 @@ Ferramentas não autorizadas não são anunciadas; os escopos e as ações tamb�
 
 ## Auditoria e limites de segurança
 
-Criação/revogação de chaves, autenticação recusada, consultas, requisições MCP e solicitações/aceite/término/erro de execução são registrados em `.panel-state/mcp/audit.jsonl`. A interface mostra os 200 eventos recentes. Não são gravados tokens, senhas, conteúdo de logs ou argumentos de jobs. O arquivo gira a cada 10 MiB, mantendo até cinco arquivos anteriores. Exporte/arquive por outro meio se precisar de retenção maior. Não é um log externo à prova de adulteração por administradores do host.
+Criação/revogação de chaves, edição de permissões com antes/depois, autenticação recusada, consultas, requisições MCP e solicitações/aceite/término/erro de execução são registrados em `.panel-state/mcp/audit.jsonl`. A interface mostra os 200 eventos recentes. Não são gravados tokens, senhas, conteúdo de logs ou argumentos de jobs. O arquivo gira a cada 10 MiB, mantendo até cinco arquivos anteriores. Exporte/arquive por outro meio se precisar de retenção maior. Não é um log externo à prova de adulteração por administradores do host.
 
 Consultas de inventário não aceitam SQL e as ações não aceitam linhas de shell. SQL pelas conexões salvas é uma capacidade própria sob execute + database.sql.execute. Bash usa ferramentas separadas: terminal.container nos apps ou terminal.host com agente local no host. Essas sessões podem executar programas, incluindo clientes de banco, com as credenciais e privilégios disponíveis no respectivo ambiente. A API não oferece edição livre de arquivos, gestão de chaves ou operações de outros projetos Docker. As ações específicas de gestão de aplicações pela CLI permitem pastas e comandos de runtime validados, arquivos gerados e reconstrução da aplicação, sob permissões próprias. Ela opera automações, WebSockets e containers dos serviços configurados com verbos fixos e escopo da instalação inteira; volumes permitem somente consulta. Classes de jobs podem executar o código que já existe na aplicação: conceder job.register/job.dispatch é uma permissão de execução da lógica da aplicação, não um sandbox do código PHP.
 
@@ -261,6 +314,8 @@ Estes endpoints exigem **cookie de sessão administrativa** e, nas alterações,
 | --- | --- | --- |
 | /api/mcp/keys | GET | Listar metadados das chaves e ações disponíveis |
 | /api/mcp/keys | POST | Criar chave com name, scopes, actions e expiresInDays; devolve key e token uma única vez |
+| /api/mcp/connection-info | GET | Identificador Compose e transporte/caminho MCP para exportação; sem configuração Docker, endereços inferidos ou segredos |
+| /api/mcp/keys/{id}/permissions | POST | Editar scopes/actions com revision, preservando token e validade |
 | /api/mcp/keys/{id}/revoke | POST | Revogar chave; corpo vazio |
 | /api/mcp/audit | GET | Últimos 200 eventos |
 

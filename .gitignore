@@ -1,4 +1,6 @@
 .env
+# Perfis exportados de conexão MCP contêm a chave completa.
+jubart-*.mcp.json
 /app/
 
 /backups/

@@ -7,6 +7,7 @@ npm-debug.log*
 **/backups
 **/*.pem
 **/*.key
+**/jubart-*.mcp.json
 **/id_rsa*
 **/id_ed25519*
 **/__pycache__
