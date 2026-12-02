@@ -56,7 +56,7 @@ try {
     Assert-True ($parseErrors.Count -eq 0) 'Comando de ativação PowerShell inválido.'
     & ([scriptblock]::Create($activate))
     Assert-True ($env:Path.StartsWith($commands + ';')) 'Comando de ativação alterou o diretório com espaços/aspas.'
-    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
+    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($git) {
         $gitRoot = Split-Path (Split-Path $git.Source -Parent) -Parent
         $gitBash = Join-Path $gitRoot 'bin\bash.exe'
