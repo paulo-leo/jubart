@@ -4,17 +4,19 @@ param(
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$')][string]$Ref = 'main',
     [string]$BinDir = (Join-Path $env:LOCALAPPDATA 'Jubart\bin'),
     [switch]$Check,
+    [switch]$NoPath,
     [switch]$Help
 )
 $ErrorActionPreference = 'Stop'
 if ($Help) {
-    Write-Output 'Uso: .\distribution\desktop\install-windows.ps1 [-Ref REF] [-BinDir DIRETORIO] [-Check]'
+    Write-Output 'Uso: .\distribution\desktop\install-windows.ps1 [-Ref REF] [-BinDir DIRETORIO] [-Check] [-NoPath]'
     Write-Output 'Prepara Ubuntu 24.04 em JubartDev/WSL2. -Check verifica requisitos sem instalar.'
+    Write-Output '-NoPath instala os atalhos sem alterar o PATH persistente do usuário; mostra a configuração manual.'
     exit 0
 }
 if ($env:OS -ne 'Windows_NT') { throw 'Este instalador é exclusivo do Windows.' }
 if ($Ref.Contains('..')) { throw 'Referência Git inválida.' }
-if (-not [IO.Path]::IsPathRooted($BinDir)) { throw '-BinDir precisa ser absoluto.' }
+if (-not [IO.Path]::IsPathRooted($BinDir) -or $BinDir -match '[;\r\n]') { throw '-BinDir precisa ser absoluto, sem ponto e vírgula ou quebras de linha.' }
 if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
     throw 'Instale WSL2 com wsl --install --no-distribution, reinicie se solicitado e execute novamente.'
 }
@@ -23,14 +25,20 @@ if ($LASTEXITCODE -ne 0) { throw 'WSL indisponível. Habilite WSL2/virtualizaç�
 $sourceRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $bootstrap = Join-Path $sourceRoot 'scripts\desktop\bootstrap-linux.sh'
 $wrapper = Join-Path $PSScriptRoot 'jubart-windows.ps1'
+$gitWrapper = Join-Path $PSScriptRoot 'jubart-git-bash.sh'
 $target = Join-Path $BinDir 'jubart.ps1'
 $cmdTarget = Join-Path $BinDir 'jubart.cmd'
+$gitTarget = Join-Path $BinDir 'jubart'
 $cmdBody = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0jubart.ps1`" %*`r`nexit /b %ERRORLEVEL%`r`n"
 if ((Test-Path $target) -and (Get-FileHash $target).Hash -ne (Get-FileHash $wrapper).Hash) {
     throw 'Já existe outro jubart.ps1 no destino. Escolha outro -BinDir.'
 }
 if ((Test-Path $cmdTarget) -and [IO.File]::ReadAllText($cmdTarget) -ne $cmdBody) {
     throw 'Já existe outro jubart.cmd no destino. Escolha outro -BinDir.'
+}
+$gitBody = [IO.File]::ReadAllText($gitWrapper).Replace("`r`n", "`n")
+if ((Test-Path $gitTarget) -and [IO.File]::ReadAllText($gitTarget).Replace("`r`n", "`n") -cne $gitBody) {
+    throw 'Já existe outro comando jubart para Git Bash no destino. Escolha outro -BinDir.'
 }
 $distros = @(& wsl.exe --list --quiet | ForEach-Object { ($_ -replace "`0", '').Trim() })
 if ($LASTEXITCODE -ne 0) { throw 'Não foi possível listar as distros WSL.' }
@@ -80,12 +88,41 @@ if ($LASTEXITCODE -ne 0) { throw 'Instalação incompleta. Consulte a saída; a 
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 Copy-Item -LiteralPath $wrapper -Destination $target
 [IO.File]::WriteAllText($cmdTarget, $cmdBody, [Text.Encoding]::ASCII)
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if ($null -eq $userPath) { $userPath = '' }
-if (@($userPath -split ';') -notcontains $BinDir) {
-    [Environment]::SetEnvironmentVariable('Path', (($userPath.TrimEnd(';') + ';' + $BinDir).TrimStart(';')), 'User')
+[IO.File]::WriteAllText($gitTarget, $gitBody, (New-Object System.Text.UTF8Encoding($false)))
+$pathConfigured = $false
+if (-not $NoPath) {
+    try {
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        if ($null -eq $userPath) { $userPath = '' }
+        if (@($userPath -split ';') -notcontains $BinDir) {
+            [Environment]::SetEnvironmentVariable('Path', (($userPath.TrimEnd(';') + ';' + $BinDir).TrimStart(';')), 'User')
+        }
+        $pathConfigured = $true
+    } catch {
+        Write-Warning 'Os atalhos foram instalados, mas não foi possível salvar o PATH do usuário. Use a orientação manual abaixo.'
+    }
 }
-if (@($env:Path -split ';') -notcontains $BinDir) { $env:Path += ';' + $BinDir }
+if (@($env:Path -split ';') -notcontains $BinDir) {
+    $env:Path = if ([string]::IsNullOrEmpty($env:Path)) { $BinDir } else { $env:Path.TrimEnd(';') + ';' + $BinDir }
+}
+$psDirectory = "'" + $BinDir.Replace("'", "''") + "'"
+$psCommand = "'" + $cmdTarget.Replace("'", "''") + "'"
+$gitDirectory = "'" + $BinDir.Replace("'", "'\''") + "'"
 Write-Output "Comando instalado: $cmdTarget"
 Write-Output 'Painel: http://localhost:9090. Use jubart panel para consultar o endereço efetivo.'
-Write-Output 'Abra outro terminal para carregar o PATH. Use jubart desktop shell para acessar o Linux.'
+if ($pathConfigured) {
+    Write-Output 'PATH salvo para seu usuário. PowerShell, CMD e Git Bash novos poderão localizar o comando.'
+} else {
+    Write-Output "Para tornar o comando persistente, adicione $BinDir ao PATH das variáveis de ambiente do usuário no Windows."
+}
+Write-Output 'Para ativar agora em outro PowerShell já aberto, execute:'
+Write-Output ('  $env:Path = ' + $psDirectory + ' + '';'' + $env:Path')
+Write-Output 'Se a política do PowerShell bloquear jubart.ps1, use jubart.cmd (sem alterar a política global).'
+Write-Output 'No Git Bash já aberto, execute:'
+Write-Output ('  export PATH="$(cygpath -u ' + $gitDirectory + '):$PATH"')
+Write-Output 'Para usar sem depender do PATH, no PowerShell:'
+Write-Output ('  & ' + $psCommand + ' version')
+Write-Output 'Abra um novo terminal e confira: jubart.cmd version (PowerShell/CMD) ou jubart version (Git Bash).'
+Write-Output 'No VS Code, feche e reabra o aplicativo inteiro para atualizar o ambiente dos terminais.'
+Write-Output 'Use jubart em minúsculas. Não precisa definir senhas ou tokens em variáveis globais.'
+Write-Output 'Use jubart desktop shell para acessar o Linux como o usuário jubart.'

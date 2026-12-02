@@ -119,7 +119,8 @@ def main():
         root = base/'instalação com espaços'
         project = base/'projeto externo'
         root.mkdir(); project.mkdir()
-        files = run(['git','ls-files','-z'],SOURCE,os.environ).split('\0')
+        # Inclui fontes novas ainda não adicionadas ao índice, respeitando .gitignore.
+        files = run(['git','ls-files','--cached','--others','--exclude-standard','-z'],SOURCE,os.environ).split('\0')
         files += ['scripts/cli-runtime.sh','scripts/build-cli.sh','config/cli-image']
         for name in set(filter(None,files)):
             source = SOURCE/name
@@ -150,6 +151,13 @@ def main():
         run(install,root,env)
         assert (root/'.env').read_bytes()==before,'Reinstalação não pode girar credenciais ou alterar configurações.'
         assert 'Jubart' in run([str(installed/'jubart'),'version'],base,env)
+        context=json.loads(run([str(installed/'jubart'),'context','--json'],base,env))
+        assert context['installationId']==json.loads((root/'.panel-state/installation.json').read_text())['id']
+        assert context['serverInstanceId'] is None and context['directCLI']['verified'] is False
+        host_boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        assert context['hostBootIdFingerprint']==hashlib.sha256((context['installationId']+':'+host_boot).encode()).hexdigest()
+        assert 'Jubart CLI local' in run([str(installed/'jubart'),'skill','show','cli'],base,env)
+        assert 'proxy.save' in json.loads(run([str(installed/'jubart'),'manage','help','--json'],base,env))['actions']
         run([str(root/'jubart'),'help'],root,env)
         run([str(root/'jubart'),'proxies'],root,env)
         run([str(root/'jubart'),'app','update','main','--name','Nome em teste','--dry-run'],root,env)

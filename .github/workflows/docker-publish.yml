@@ -138,6 +138,7 @@ jobs:
         run: |
           python3 scripts/test-cli-runtime.py "paulo2021/jubart:cli-$VERSION"
           python3 scripts/desktop/test-argv.py "paulo2021/jubart:cli-$VERSION"
+          python3 scripts/desktop/test-linux-cli.py "paulo2021/jubart:cli-$VERSION"
 
       - name: Testar controle MCP com containers descartáveis
         env:

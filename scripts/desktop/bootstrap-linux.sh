@@ -80,6 +80,9 @@ else
 fi
 # Uma repetição nunca faz git pull, checkout ou atualização de uma instalação configurada.
 [[ -f "$workspace/compose.yaml" && -f "$workspace/install.sh" ]] || die 'Checkout incompleto. Revise o diretório antes de continuar.'
+# Metadado local lido pelo painel e pelo runtime da CLI, sem montar /etc do host.
+printf 'jubart-desktop-v1:%s\n' "$provider" > "$workspace/.desktop-provider"
+chown jubart:jubart "$workspace/.desktop-provider"
 if [[ -e /usr/local/bin/jubart || -L /usr/local/bin/jubart ]]; then
   [[ $(readlink -f /usr/local/bin/jubart) == "$workspace/jubart" ]] || die 'Outro comando jubart já existe; não será substituído.'
 fi
@@ -90,5 +93,5 @@ install -d -m 0755 /usr/local/lib/jubart-desktop
 install -m 0755 "$(dirname -- "$0")/launch-linux.sh" /usr/local/lib/jubart-desktop/launch.sh
 touch "$workspace/.desktop-ready"
 chown jubart:jubart "$workspace/.desktop-ready"
-printf '\nJubart instalado em %s. Projetos e volumes permanecem dentro do Linux.\n' "$workspace"
+printf '\nJubart instalado em %s. Bancos e volumes permanecem no Linux; projetos podem usar pastas compartilhadas do computador.\n' "$workspace"
 printf 'Para ver as credenciais, abra o .env dentro da máquina; elas não são impressas pelo instalador.\n'

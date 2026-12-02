@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {once} from 'node:events';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import {createPanel} from '../server.mjs';
+
+test('CLI e MCP comparam a identidade online, entregam a Skill e não ampliam uma chave de leitura',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'jubart-local-context-http-')),calls=[];
+ await fs.writeFile(path.join(root,'.env'),'APP_DIRECTORY=./app\nAPP_DOMAIN=localhost\nPANEL_USERNAME=admin\nPANEL_PASSWORD=Context-Test-Password-12345\n');
+ await fs.mkdir(path.join(root,'docker/panel'),{recursive:true});await fs.writeFile(path.join(root,'docker/panel/package.json'),'{"version":"1.6.0"}');
+ await fs.mkdir(path.join(root,'.github/skills/jubart-cli'),{recursive:true});await fs.copyFile(new URL('../../../.github/skills/jubart-cli/SKILL.md',import.meta.url),path.join(root,'.github/skills/jubart-cli/SKILL.md'));
+ await fs.writeFile(path.join(root,'.desktop-provider'),'jubart-desktop-v1:orbstack');
+ const executor=async(_,args)=>{calls.push(args);return {stdout:args.includes('config')&&args.includes('--format')?'{"name":"context-test","services":{}}':'[]'};};
+ const server=createPanel({root,username:'admin',password:'Context-Test-Password-12345',executor});server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await new Promise(resolve=>setTimeout(resolve,100));await fs.rm(root,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ await fs.appendFile(path.join(root,'.env'),'PANEL_PORT='+server.address().port+'\n');
+ const login=await fetch(base+'/api/login',{method:'POST',body:JSON.stringify({username:'admin',password:'Context-Test-Password-12345'})});
+ const admin={Cookie:login.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':(await login.json()).csrf,'Content-Type':'application/json'};
+ const created=await(await fetch(base+'/api/mcp/keys',{method:'POST',headers:admin,body:JSON.stringify({name:'Read context',scopes:['read'],expiresInDays:30})})).json();
+ assert.equal((await fetch(base+'/api/assistant-context',{headers:{Authorization:'Bearer '+created.token}})).status,401);
+ const client=new Client({name:'context-test',version:'1'});await client.connect(new StreamableHTTPClientTransport(new URL(base+'/mcp'),{requestInit:{headers:{Authorization:'Bearer '+created.token}}}));
+ try{
+  const data=JSON.parse((await client.callTool({name:'jubart_environment',arguments:{}})).content[0].text);
+  assert.match(data.installationId,/^[a-f0-9]{32}$/);assert.match(data.serverInstanceId,/^[a-f0-9]{16}$/);assert.equal(data.clientLocality,'unverified');assert.equal(data.directCLI.verified,false);assert.equal(data.desktop.provider,'orbstack');
+  const python=new URL('../../../scripts/jubart.py',import.meta.url).pathname;
+  const cli=async args=>(await promisify(execFile)('python3',[python,'--root',root,...args],{timeout:20000})).stdout;
+  const local=JSON.parse(await cli(['manage','read','environment','--json']));assert.equal(local.installationId,data.installationId);assert.equal(local.serverInstanceId,data.serverInstanceId);
+  const contextFile=path.join(root,'mcp-environment.json');await fs.writeFile(contextFile,JSON.stringify(data));
+  assert.equal(JSON.parse(await cli(['context','--verify-file',contextFile,'--json'])).localMatch,true);
+  await fs.writeFile(contextFile,JSON.stringify({...data,serverInstanceId:'f'.repeat(16)}));
+  assert.equal(JSON.parse(await cli(['context','--verify-file',contextFile,'--json'])).localMatch,false);
+  await fs.writeFile(contextFile,JSON.stringify({...data,hostBootIdFingerprint:'f'.repeat(64)}));
+  assert.equal(JSON.parse(await cli(['context','--verify-file',contextFile,'--json'])).localMatch,false);
+  const offline=JSON.parse(await cli(['context','--json']));assert.equal(offline.installationId,data.installationId);assert.equal(offline.serverInstanceId,null);
+  const guide=JSON.parse((await client.callTool({name:'jubart_cli_guide',arguments:{}})).content[0].text);assert.match(guide.skill,/Jubart CLI local/);
+  const help=JSON.parse((await client.callTool({name:'jubart_cli_help',arguments:{command:'manage'}})).content[0].text);assert.equal(help.commands[0].available,false);
+  assert.equal((await client.callTool({name:'jubart_cli_read',arguments:{argv:['manage','read','config']}})).isError,true);
+  const saved=await(await fetch(base+'/api/config',{headers:admin})).json(),before=await fs.readFile(path.join(root,'config/apps.json'),'utf8'),input=path.join(root,'input.json');await fs.writeFile(input,JSON.stringify(saved));
+  await cli(['manage','run','config.save','--file',input,'--dry-run','--json']);assert.equal(await fs.readFile(path.join(root,'config/apps.json'),'utf8'),before);
+  await assert.rejects(cli(['manage','run','config.save','--file',input,'--json']));assert.equal(await fs.readFile(path.join(root,'config/apps.json'),'utf8'),before);
+  assert.equal((await fetch(base+'/api/mcp/documents/cli',{headers:admin})).status,200);
+  assert.equal(calls.some(args=>args.some(value=>['up','stop','restart','rm'].includes(value))),false);
+  assert.doesNotMatch(JSON.stringify([data,local,guide]),/Context-Test-Password-12345/);
+ }finally{await client.close();}
+});

@@ -14,6 +14,7 @@ function global:wsl.exe {
     $global:LASTEXITCODE = 0
     if ($args -contains '--quiet') { return 'JubartDev' }
     if ($args -contains 'cat') { return $global:desktopOwner }
+    if ($args -contains 'wslpath') { return '/tmp/jubart-test-bootstrap.sh' }
 }
 function Assert-True($condition, $message) { if (-not $condition) { throw $message } }
 $wrapper = Join-Path $desktop 'jubart-windows.ps1'
@@ -27,6 +28,9 @@ $global:desktopCalls.Clear()
 & $wrapper desktop stop
 Assert-True ((@($global:desktopCalls[0]) -join '|') -eq '--terminate|JubartDev') 'Stop atingiu outra distro.'
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('jubart-desktop-test-' + [guid]::NewGuid().ToString('N'))
+$savedProcessPath = $env:Path
+$savedUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$savedTestCommands = $env:JUBART_TEST_COMMANDS
 try {
     $global:desktopCalls.Clear()
     & (Join-Path $desktop 'install-windows.ps1') -BinDir $temp -Check
@@ -36,8 +40,39 @@ try {
     $rejected = $false
     try { & (Join-Path $desktop 'install-windows.ps1') -BinDir $temp -Check } catch { $rejected = $true }
     Assert-True $rejected 'Instalador reutilizou distro desconhecida.'
+    $global:desktopOwner = 'jubart-desktop-v1:wsl'
+    $commands = Join-Path $temp "commands 'with spaces"
+    $messages = (& (Join-Path $desktop 'install-windows.ps1') -BinDir $commands -NoPath) -join "`n"
+    Assert-True (Test-Path (Join-Path $commands 'jubart.cmd')) 'Atalho global .cmd não foi criado.'
+    Assert-True (Test-Path (Join-Path $commands 'jubart.ps1')) 'Atalho PowerShell não foi criado.'
+    Assert-True (Test-Path (Join-Path $commands 'jubart')) 'Atalho Git Bash não foi criado.'
+    Assert-True (-not [IO.File]::ReadAllText((Join-Path $commands 'jubart')).Contains("`r")) 'Atalho Git Bash contém CRLF.'
+    Assert-True ([Environment]::GetEnvironmentVariable('Path', 'User') -ceq $savedUserPath) '-NoPath modificou o PATH persistente.'
+    Assert-True ($messages.Contains('Git Bash') -and $messages.Contains('cygpath -u')) 'Orientação para Git Bash ausente.'
+    Assert-True ($messages.Contains('VS Code') -and $messages.Contains('jubart.cmd version')) 'Orientação para novos terminais ausente.'
+    $activate = @($messages -split "`n" | Where-Object { $_.StartsWith('  $env:Path = ') })[0]
+    $tokens = $null; $parseErrors = $null
+    [Management.Automation.Language.Parser]::ParseInput($activate, [ref]$tokens, [ref]$parseErrors) | Out-Null
+    Assert-True ($parseErrors.Count -eq 0) 'Comando de ativação PowerShell inválido.'
+    & ([scriptblock]::Create($activate))
+    Assert-True ($env:Path.StartsWith($commands + ';')) 'Comando de ativação alterou o diretório com espaços/aspas.'
+    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
+    if ($git) {
+        $gitRoot = Split-Path (Split-Path $git.Source -Parent) -Parent
+        $gitBash = Join-Path $gitRoot 'bin\bash.exe'
+        if (Test-Path $gitBash) {
+            $probe = Join-Path $temp 'check-global-command.sh'
+            $probeBody = '#!/bin/bash' + "`n" + 'set -eu' + "`n" + 'export PATH="$(cygpath -u "$JUBART_TEST_COMMANDS"):$PATH"' + "`n" + 'command -v jubart' + "`n"
+            [IO.File]::WriteAllText($probe, $probeBody, (New-Object System.Text.UTF8Encoding($false)))
+            $env:JUBART_TEST_COMMANDS = $commands
+            $found = (& $gitBash --noprofile --norc $probe) -join ''
+            Assert-True ($LASTEXITCODE -eq 0 -and $found.EndsWith('/jubart')) 'Git Bash não localizou o comando global instalado.'
+        }
+    }
 } finally {
+    $env:Path = $savedProcessPath
+    $env:JUBART_TEST_COMMANDS = $savedTestCommands
     Remove-Item function:\wsl.exe -ErrorAction SilentlyContinue
     if (Test-Path $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
 }
-Write-Output 'Windows: sintaxe, argumentos, seleção do Docker, preflight e preservação de distro validados.'
+Write-Output 'Windows: sintaxe, argumentos, seleção do Docker, preflight, orientação PATH e preservação de distro validados.'

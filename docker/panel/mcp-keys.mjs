@@ -8,6 +8,7 @@ import path from 'node:path';
 import {randomBytes,createHash,timingSafeEqual} from 'node:crypto';
 import {atomicWrite} from './core.mjs';
 import {containerActions} from './mcp-infrastructure.mjs';
+import {createMCPAudit} from './mcp-audit.mjs';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 export const executionActions=[...updateActions,sqlAction,...notificationActions,...backupActions,'terminal.container','terminal.host',...containerActions,...cliAppActions,'application.start','application.stop','application.restart','websocket.start','websocket.stop','websocket.restart','websocket.configure','worker.register','worker.start','worker.stop','worker.restart','worker.remove','job.register','job.dispatch','job.interrupt','job.remove','job.retry','scheduler.register','scheduler.start','scheduler.stop','scheduler.run'];
 const fail=(text,status=400)=>{throw Object.assign(new Error(text),{status});};
@@ -26,7 +27,9 @@ export function createMCPKeys(root){const directory=path.join(root,'.panel-state
  const serial=fn=>{const result=writes.then(fn);writes=result.catch(()=>{});return result;};
  async function load(){try{return JSON.parse(await fs.readFile(filename,'utf8'));}catch(e){if(e.code==='ENOENT')return [];throw e;}}
  async function save(keys){await fs.mkdir(directory,{recursive:true,mode:0o700});await atomicWrite(filename,JSON.stringify(keys,null,2)+'\n');}
- async function audit(event){return serial(async()=>{await fs.mkdir(directory,{recursive:true,mode:0o700});const file=path.join(directory,'audit.jsonl');const stat=await fs.stat(file).catch(()=>null);if(stat?.size>10*1024*1024){for(let i=4;i>=1;i--)await fs.rename(file+'.'+i,file+'.'+(i+1)).catch(()=>{});await fs.rename(file,file+'.1');}await fs.appendFile(file,JSON.stringify({at:new Date().toISOString(),...event})+'\n',{mode:0o600});});}
+ const auditStore=createMCPAudit(root),audit=event=>auditStore.append(event);
+ async function auditNames(){const names=new Map((await load()).map(key=>[key.id,key.name]));return event=>names.has(event.keyId)?{...event,keyName:names.get(event.keyId)}:event;}
+ async function auditRead(){const data=await auditStore.read(),decorate=await auditNames();return {...data,events:data.events.map(decorate)};}
  const publicKey=({digest,...entry})=>({...entry,revision:revision(entry),scope:'infrastructure',applications:['*'],services:['*']});
  return {audit,
  async list(){return (await load()).map(publicKey);},
@@ -62,6 +65,6 @@ export function createMCPKeys(root){const directory=path.join(root,'.panel-state
  async authenticate(req){const address=req.socket.remoteAddress||'unknown';const now=Date.now();for(const [id,r]of rates)if(now>r.until)rates.delete(id);const keyRate='ip:'+address,r=rates.get(keyRate)||{count:0,until:now+60000};r.count++;rates.set(keyRate,r);if(r.count>120)fail('Limite de 120 requisições por minuto/IP.',429);
  const token=req.headers.authorization?.match(/^Bearer (ic_mcp_[a-f0-9]{16}_[A-Za-z0-9_-]{43})$/)?.[1];const key=token&&(await load()).find(k=>k.id===token.split('_')[2]);if(!active(key)||!timingSafeEqual(Buffer.from(key.digest,'hex'),Buffer.from(hash(token),'hex'))){await audit({event:'authentication.denied',address});fail('Chave ausente, inválida, expirada ou revogada.',401);}return publicKey(key);},
  async isActive(id,scope='read',action){const key=(await load()).find(key=>key.id===id);return !!(active(key)&&key.scopes.includes(scope)&&(!action||key.actions.includes(action)));},
- async auditList(){let text;try{text=await fs.readFile(path.join(directory,'audit.jsonl'),'utf8');}catch(e){if(e.code==='ENOENT')return [];throw e;}return text.trim().split('\n').filter(Boolean).slice(-200).map(line=>JSON.parse(line)).reverse();}
+ auditRead,auditList:async()=>(await auditRead()).events,auditConfigure:(data,actor)=>auditStore.configure(data,actor),auditClear:data=>auditStore.clear(data),auditPreview:(action,data)=>auditStore.preview(action,data),auditExport:async format=>auditStore.export(format,await auditNames())
  };
 }

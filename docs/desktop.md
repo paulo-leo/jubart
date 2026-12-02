@@ -12,7 +12,7 @@ Não é uma nova distribuição Linux nem Docker dentro de um container privileg
 
 ## Estado da implementação
 
-Os instaladores, atalhos e testes de contratos estão no repositório. O pipeline da versão 1.5.0 constrói e testa painel e CLI em runners Linux AMD64 e ARM64 nativos; somente depois compõe os manifestos da versão. A release já publicada `1.4.0` continua AMD64: mudar o workflow não altera imagens antigas.
+Os instaladores, atalhos e testes de contratos estão no repositório. O pipeline de publicação constrói e testa painel e CLI em runners Linux AMD64 e ARM64 nativos; somente depois compõe os manifestos da versão. A versão 1.7.0 acrescenta configuração do PATH, atalho dedicado ao Git Bash e recuperação de falhas de permissão no terminal. Imagens antigas não são alteradas por esse fluxo.
 
 Os testes automatizados de desktop verificam sintaxe, encaminhamento de argumentos, seleção do ambiente, preflight e recusa de máquinas/comandos desconhecidos. Não substituem um teste completo com WSL2 e OrbStack reais. Antes de declarar uma release compatível, execute o roteiro de aceitação abaixo em cada plataforma. Não use uma instalação de produção para esse teste.
 
@@ -35,7 +35,9 @@ bash distribution/desktop/install-macos.sh --ref vX.Y.Z
 
 Substitua `vX.Y.Z` por uma tag real. Para revisar código ainda não publicado, publique primeiro uma branch e selecione-a com `--ref`; o instalador não envia o checkout local ou seus arquivos privados à máquina.
 
-O comando vai para `~/.local/bin/jubart`. Se necessário, adicione `~/.local/bin` ao PATH do seu shell. Você pode escolher outro destino com `--bin-dir /caminho/absoluto`. Um comando diferente nesse destino não é sobrescrito.
+O comando vai para `~/.local/bin/jubart`. O instalador configura o PATH do usuário para zsh e Bash, usando `~/.config/jubart/path.sh` e acrescentando um carregador aos perfis existentes. Respeita `ZDOTDIR` exportado no ambiente e o primeiro perfil de login Bash existente, sem substituir seu conteúdo ou executá-lo. Repetir a instalação não duplica carregadores nem entradas no PATH. Você pode escolher outro destino com `--bin-dir /caminho/absoluto`. Um comando diferente nesse destino não é sobrescrito.
+
+Use `--no-path` para instalar o atalho sem alterar os perfis. Se algum perfil não puder ser configurado automaticamente, o instalador mantém o comando instalado e mostra a linha exata para configuração manual. Pastas com dois-pontos ou quebras de linha não podem ser usadas como entrada do PATH.
 
 ## Windows
 
@@ -54,7 +56,39 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\distribution\desktop\i
 
 `Bypass` vale somente para esse processo, sem alterar a política global de scripts. O instalador importa o rootfs oficial Ubuntu 24.04, conferindo SHA-256 obtido por HTTPS no mesmo servidor oficial, e solicita explicitamente WSL **2**. Não modifica a distro padrão nem `%UserProfile%\.wslconfig`. A ativação inicial de systemd pode reiniciar somente `JubartDev`.
 
-`-Ref vX.Y.Z` seleciona uma tag/branch; o padrão é `main`. `-BinDir` seleciona o destino do atalho. Por padrão, ele fica em `%LOCALAPPDATA%\Jubart\bin`, acrescentado ao PATH do usuário. Abra outro terminal depois da instalação. No PowerShell com política restritiva, use `jubart.cmd` ou o launcher por `powershell.exe -ExecutionPolicy Bypass -File ...\jubart.ps1`.
+`-Ref vX.Y.Z` seleciona uma tag/branch; o padrão é `main`. `-BinDir` seleciona o destino dos atalhos `jubart.ps1` (PowerShell), `jubart.cmd` (CMD) e `jubart` (Git Bash). Por padrão, ficam em `%LOCALAPPDATA%\Jubart\bin`, acrescentado ao PATH persistente do usuário. `-NoPath` mantém o PATH persistente inalterado. O instalador sempre mostra como ativar o comando em um PowerShell ou Git Bash já aberto, além do caminho completo do atalho. Se não conseguir salvar o PATH, informa como configurá-lo manualmente. Não altera o PATH do sistema. No PowerShell com política restritiva, use `jubart.cmd` ou o launcher por `powershell.exe -ExecutionPolicy Bypass -File ...\jubart.ps1`.
+
+O atalho do Git Bash usa o transporte de argumentos Base64 já fornecido pelo Linux dedicado e desativa a conversão automática de argumentos MSYS somente no processo de transporte. Assim, espaços, aspas, Unicode e caminhos como `/mnt/c/...` chegam ao Jubart sem avaliação como comandos. Os scripts shell mantêm finais de linha LF também no checkout Windows.
+
+### Ativar o comando global após instalar
+
+Abra uma nova janela de terminal. Se estiver no VS Code, feche e reabra o aplicativo inteiro, para que os novos terminais recebam o ambiente atualizado. Não precisa cadastrar senha, chave MCP ou token em variáveis de ambiente para disponibilizar o comando.
+
+No macOS, para ativar imediatamente em zsh/Bash (com o destino padrão):
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+command -v jubart
+jubart version
+```
+
+No PowerShell, para o destino padrão:
+
+```powershell
+$env:Path = (Join-Path $env:LOCALAPPDATA 'Jubart\bin') + ';' + $env:Path
+Get-Command jubart.cmd
+jubart.cmd version
+```
+
+No Git Bash do Windows, para a janela já aberta:
+
+```bash
+export PATH="$(cygpath -u "$LOCALAPPDATA/Jubart/bin"):$PATH"
+command -v jubart
+jubart version
+```
+
+Os comandos que o instalador imprime usam o diretório real selecionado, inclusive quando você informar `--bin-dir`/`-BinDir`. Um script de instalação executado como processo filho não consegue alterar o ambiente de um terminal pai já aberto; por isso as instruções para a janela atual continuam necessárias. A configuração nativa do Windows/macOS não altera o PATH de outras distribuições Linux; dentro do WSL/OrbStack dedicado, use o comando Linux e o usuário `jubart`.
 
 ## Uso diário
 
@@ -80,15 +114,69 @@ Os atalhos desktop acrescentam:
 
 Chamadas normais também iniciam a máquina quando o provedor permite. Nenhum desses atalhos exclui máquinas ou volumes. Ao sair de `dir` ou `exec`, você retorna ao console de origem. Os argumentos seguem separados, sem montagem de uma linha de shell com os dados do usuário.
 
+### Terminal aberto como root ou em outra pasta
+
+O comando é `jubart`, em minúsculas. Não precisa entrar na pasta da infraestrutura: o atalho global usa a instalação que o criou, mesmo quando o terminal está na pasta de uma aplicação do computador.
+
+Use o usuário `jubart` dentro do Linux dedicado. Para abrir esse ambiente diretamente:
+
+```powershell
+# Windows: execute no PowerShell ou no terminal do Windows
+wsl -d JubartDev -u jubart
+```
+
+```bash
+# macOS: execute no terminal do Mac
+orb -m jubart-dev -u jubart
+```
+
+Depois execute `jubart version` ou `jubart`. Se já estiver em uma sessão root do ambiente dedicado, `runuser -u jubart -- /usr/local/bin/jubart` também abre a CLI sem mudar os arquivos.
+
+O launcher atualizado reconhece a instalação desktop `/home/jubart/jubart` pelo marcador `/etc/jubart-desktop` e, quando chamado como root, encaminha a execução ao usuário proprietário `jubart`. Esse encaminhamento não se aplica a instalações Linux sem o marcador nem a outra raiz escolhida explicitamente com `--root`.
+
+Isso evita uma falha de leitura: o runtime da CLI remove capacidades administrativas, portanto root dentro desse container não tem permissão automática para acessar os arquivos privados de outro usuário. A correção preserva modos, proprietários, credenciais e volumes; não usa `chmod 777` nem adiciona privilégios ao runtime. Instalações desktop antigas podem usar os comandos acima antes de receber o launcher atualizado.
+
+Se a CLI ainda encontrar uma falha de permissão ou arquivo ausente nessa instalação desktop, a própria mensagem de erro mostra comandos em linhas separadas para copiar: `runuser` quando a sessão atual é root, entrada WSL/OrbStack como `jubart`, verificação com `whoami` e `jubart version`, e abertura do console. Arquivos ausentes também mostram comandos para conferir o atalho e a pasta instalada. São instruções; a mensagem de recuperação não executa comandos nem muda permissões automaticamente.
+
 O painel permanece com o bind privado padrão; consulte `jubart panel`. WSL2/OrbStack encaminham serviços locais ao computador, normalmente em `http://localhost:9090`. Se a porta já estiver ocupada, escolha uma porta livre **na instalação de desenvolvimento**; não encerre outro serviço para liberar a porta. Não exponha o painel em `0.0.0.0` para resolver um problema de encaminhamento. VPN, firewall e versão/configuração do provedor podem exigir diagnóstico local.
 
 ## Arquivos, permissões e MCP
 
 - Workspace: `/home/jubart/jubart`, incluindo `.env`, configuração, certificados e estado local.
-- Projetos: use diretórios Linux, por exemplo `/home/jubart/projects/minha-app`, e cadastre a pasta no painel. A pasta padrão criada pelo Jubart também fica dentro do Linux.
+- Projetos: podem continuar nas pastas do Windows/macOS. No cadastro da aplicação, informe o caminho do computador; o Jubart resolve o compartilhamento para o Docker Linux, sem copiar o projeto. Diretórios Linux continuam aceitos.
 - Bancos e outros dados: volumes do Docker Engine **dessa máquina**, independentes do Docker Desktop/engine integrado do OrbStack e das VPS.
 - Credenciais: geradas pelo instalador Linux existente; não são impressas nem copiadas para os atalhos. Consulte o `.env` dentro da máquina, sem publicá-lo.
-- Editor: use VS Code Remote WSL no Windows ou Remote SSH/integração do OrbStack no Mac. Mantenha `vendor`, `node_modules`, caches e bancos no Linux para reduzir I/O entre sistemas.
+- Editor: pode abrir a pasta original no computador ou usar VS Code Remote WSL/SSH. Dependências e builds com muitos arquivos podem ter desempenho inferior quando cruzam o compartilhamento; o armazenamento Linux continua uma opção. Bancos permanecem em volumes Docker no Linux.
+
+### Pastas do computador no cadastro de aplicações
+
+| Ambiente | Caminho informado no painel ou em `--directory` | Caminho usado pelo Docker |
+| --- | --- | --- |
+| OrbStack/macOS | `/Users/paulo/Projects/minha-app` | `/mnt/mac/Users/paulo/Projects/minha-app` |
+| OrbStack, disco externo montado | `/Volumes/Trabalho/minha-app` | `/mnt/mac/Volumes/Trabalho/minha-app` |
+| WSL/Windows | `C:\Users\Paulo\Projects\minha-app` | `/mnt/c/Users/Paulo/Projects/minha-app` |
+| WSL, outra unidade | `D:/Projects/minha-app` | `/mnt/d/Projects/minha-app` |
+
+O [OrbStack disponibiliza os arquivos do Mac pelo compartilhamento `/mnt/mac`](https://docs.orbstack.dev/machines/file-sharing); o Jubart usa esse prefixo explícito para evitar depender de aliases `/Users` dentro dos containers. No [WSL, a montagem padrão das unidades fica em `/mnt/<letra>`](https://learn.microsoft.com/en-us/windows/wsl/wsl-config#automount-settings). Para automount personalizado ou compartilhamento de rede, informe diretamente o caminho Linux já montado. UNC, dispositivos Windows, variáveis e caminhos que tentam sair da unidade com `..` não são convertidos.
+
+O campo de diretório mostra a orientação do ambiente e uma prévia do caminho Linux. Ao guardar um apontamento novo, o painel confere se a pasta compartilhada está acessível antes de colocar a mudança no rascunho. A API de configuração e o planejamento da CLI/MCP também resolvem os caminhos. O cadastro guarda o caminho Linux resolvido, usado por mounts, `.env` da aplicação e atalhos `exec`/`dir`. Não cria pastas vazias para substituir um compartilhamento ausente nem transfere arquivos. Salvar/aplicar continuam etapas distintas; o Docker revalida a existência ao montar.
+
+Instalações desktop novas identificam o provedor em `.desktop-provider` e compartilham `/mnt/mac` (OrbStack) ou `/mnt` (WSL) com o painel. Isso disponibiliza os arquivos desse compartilhamento às funções administrativas; prefira uma subpasta de projetos em `PANEL_PROJECTS_DIRECTORY` se quiser limitar o alcance. A infraestrutura e os bancos continuam no Linux.
+
+**Instalações existentes mantêm seus caminhos, configurações e compartilhamentos.** Se o painel foi instalado compartilhando apenas `/home/jubart/projects`, ele ainda não enxergará os projetos do computador. Dentro de `jubart desktop shell`, ajuste no `.env` da infraestrutura:
+
+```dotenv
+# OrbStack: pode escolher /mnt/mac/Users/seu-usuario/Projects para limitar o acesso.
+PANEL_PROJECTS_DIRECTORY=/mnt/mac
+```
+
+No WSL, use `/mnt` ou uma subpasta como `/mnt/c/Users/Paulo/Projects`. Em seguida, no diretório `/home/jubart/jubart`, recrie **somente o painel**, mantendo as imagens selecionadas pela instalação:
+
+```bash
+docker compose up -d --no-deps panel
+```
+
+Essa recriação interrompe brevemente o painel/MCP e não atualiza seu código/imagem. Aplique a versão que contém este recurso antes de usar a conversão. Não execute `down`, `down -v` ou recrie as aplicações para liberar o compartilhamento. Se o acesso continuar indisponível, confirme que a unidade está montada, as permissões do usuário Linux e, no Mac, as permissões de arquivos do OrbStack. O painel não altera permissões do macOS/Windows nem configura montagens do sistema automaticamente.
 
 O usuário `jubart` recebe acesso ao grupo Docker da máquina dedicada. Isso permite controle administrativo desse Linux por meio do Docker; não é uma conta isolada para executar código não confiável. WSL/OrbStack também possuem integrações com o computador físico, que devem ser consideradas ao conceder acesso ao terminal.
 
@@ -157,3 +245,5 @@ Windows. Se o guia da conexão estiver antigo, informe essa diferença.
 - [Rootfs oficial Ubuntu 24.04](https://cloud-images.ubuntu.com/wsl/releases/noble/current/)
 - [Máquinas Linux no OrbStack](https://docs.orbstack.dev/machines/) e [Ubuntu noble](https://docs.orbstack.dev/machines/distros)
 - [Docker Engine no Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
+- [Perfis do zsh](https://zsh.sourceforge.io/Doc/Release/Files.html) e [perfis do Bash](https://www.gnu.org/software/bash/manual/html_node/Bash-Startup-Files.html)
+- [Variáveis de ambiente no PowerShell](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_environment_variables) e [conversão de caminhos MSYS2](https://www.msys2.org/docs/filesystem-paths/)

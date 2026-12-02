@@ -189,9 +189,9 @@ A estrutura permite combinar aplicações PHP, processos Node.js e sites estáti
 
 ### Dependências do host
 
-**Windows e macOS para desenvolvimento:** use os [instaladores desktop](docs/desktop.md). Eles preparam Ubuntu 24.04 dedicado no WSL2/OrbStack e encaminham o comando global `jubart` para esse Linux. Produção continua exclusivamente em Linux, pelo procedimento abaixo. A versão 1.5.0 inclui instaladores e publicação AMD64/ARM64; a instalação completa em WSL2/OrbStack ainda exige validação no computador de destino. A release anterior `1.4.0` permanece AMD64.
+**Windows e macOS para desenvolvimento:** use os [instaladores desktop](docs/desktop.md). Eles configuram o PATH do usuário e mostram como ativar o comando no terminal atual; no Windows há atalhos para PowerShell, CMD e Git Bash. Eles preparam Ubuntu 24.04 dedicado no WSL2/OrbStack e encaminham o comando global `jubart` para esse Linux. Produção continua exclusivamente em Linux, pelo procedimento abaixo. A versão 1.5.0 inclui instaladores e publicação AMD64/ARM64; a instalação completa em WSL2/OrbStack ainda exige validação no computador de destino. A release anterior `1.4.0` permanece AMD64.
 
-Use Linux AMD64 ou ARM64 com **Docker Engine e acesso ao daemon local por socket Unix**, shell POSIX e ferramentas usuais (`readlink`, `stat`, `mktemp`, `mkfifo`, `id`, `ln`). Git é necessário para clonar/atualizar; Bash é usado pelo atalho `jubart dir`. **Python, Node.js, Compose, Buildx, certificados e dados de fuso da CLI vêm na imagem `paulo2021/jubart:cli-1.6.0`**. Não precisam ser instalados no host para executar `jubart` ou o instalador. O primeiro uso baixa a imagem; um checkout de desenvolvimento pode construir o runtime localmente com Docker e `tar`.
+Use Linux AMD64 ou ARM64 com **Docker Engine e acesso ao daemon local por socket Unix**, shell POSIX e ferramentas usuais (`readlink`, `stat`, `mktemp`, `mkfifo`, `id`, `ln`). Git é necessário para clonar/atualizar; Bash é usado pelo atalho `jubart dir`. **Python, Node.js, Compose, Buildx, certificados e dados de fuso da CLI vêm na imagem `paulo2021/jubart:cli-1.7.0`**. Não precisam ser instalados no host para executar `jubart` ou o instalador. O primeiro uso baixa a imagem; um checkout de desenvolvimento pode construir o runtime localmente com Docker e `tar`.
 
 Em Ubuntu/Debian, para os utilitários do host:
 
@@ -4185,7 +4185,7 @@ Para aplicar a atualização visual, execute `sudo docker compose up -d --build 
 
 ### Versão do painel
 
-A versão atual do Jubart é `1.6.0`. Ela aparece na CLI e ao lado do logo na barra lateral do painel, inclusive para contas com acesso limitado. A fonte única é o campo `version` de `docker/panel/package.json`, também usado na identificação do servidor MCP. Ela é incorporada à interface durante o build, não é uma configuração do `.env`.
+A versão atual do Jubart é `1.7.0`. Ela aparece na CLI e ao lado do logo na barra lateral do painel, inclusive para contas com acesso limitado. A fonte única é o campo `version` de `docker/panel/package.json`, também usado na identificação do servidor MCP. Ela é incorporada à interface durante o build, não é uma configuração do `.env`.
 
 Para registrar uma nova versão, use `npm --prefix docker/panel version 1.1.1 --no-git-tag-version` (substitua pela versão desejada). O comando atualiza também o lockfile. Depois execute `sudo docker compose up -d --build --no-deps panel` e recarregue o navegador. Use o padrão MAJOR.MINOR.PATCH: correção incrementa PATCH; funcionalidade compatível incrementa MINOR; mudança incompatível incrementa MAJOR. Essa identificação é do Jubart e não altera versões das imagens ou das aplicações hospedadas.
 
@@ -4848,3 +4848,18 @@ Em **Conexão MCP → Chaves de API → Editar permissões**, o administrador po
 ### Novidades do Jubart 1.6.0
 
 A conexão MCP pode ser exportada na criação da chave como JSON ou código compacto, com projeto, endereço e credencial original. Administradores podem editar permissões de chaves ativas preservando token e validade. O MCP também consulta versões oficiais no GitHub/Docker Hub e pode planejar/aplicar atualizações ou retorno conforme concessões explícitas. As formas atuais de conexão continuam funcionando; o importador de perfis precisa aceitar o formato Jubart. Consulte o [contrato de conexão](docs/MCP.md#exportar-uma-conexão-para-outra-ferramenta) e o [prompt para atualizar seu aplicativo MCP](docs/mcp-client-update-prompt.md).
+
+
+### Gestão pela CLI e contexto para IA
+
+`jubart manage help` apresenta recursos e ações administrativas do painel, com prévia e confirmação. `jubart context --json` identifica a instalação e WSL/OrbStack; `jubart skill show cli` entrega a Skill local. O MCP oferece `jubart_environment` e `jubart_cli_guide`; uma IA com terminal autorizado pode verificar a correspondência usando `jubart context --verify-file ambiente-mcp.json --json` antes de escolher CLI direta. Consulte o [catálogo, exemplos e limites](docs/cli-management.md). Comandos de aplicações, acesso e senha continuam disponíveis; permissões existentes não são ampliadas automaticamente.
+
+### Novidades do Jubart 1.7.0
+
+- **CLI administrativa e contexto para IA:** catálogo `manage`, Skills locais e verificação de identidade entre a CLI e o MCP, sem contornar as permissões da chave.
+- **Projetos no Windows/macOS:** caminhos compartilhados WSL/OrbStack, orientação no editor de aplicações e validação sem copiar o projeto para o Linux.
+- **Comando global desktop:** PATH do usuário, atalhos PowerShell/CMD/Git Bash, encaminhamento de sessões root ao usuário `jubart` na instalação dedicada e comandos de recuperação no próprio erro.
+- **Integração MCP:** referência ao [Jubart Connect oficial para VS Code](https://marketplace.visualstudio.com/items?itemName=jubart-connect.jubart-connect), escolhas de conexão mais claras e animações com suporte a movimento reduzido.
+- **Auditoria MCP:** nome do token junto ao ID, exportação JSON/CSV de todo o histórico retido, exclusão com confirmação e preferência persistente para ativar/desativar a gravação.
+
+Veja o [guia desktop](docs/desktop.md), a [gestão pela CLI](docs/cli-management.md) e o [prompt para clientes MCP](docs/mcp-local-cli-prompt.md). O painel e a CLI continuam em containers Linux; dados, credenciais e permissões existentes são preservados. Instalação completa em WSL/OrbStack deve ser validada no computador de destino.

@@ -1,3 +1,4 @@
+import {assistantContext} from './assistant-context.mjs';
 import {createDockerEvents} from './docker-events.mjs';
 import {createAppShells} from './mcp-app-shell.mjs';
 import {createIncidentWebhooks} from './incident-webhooks.mjs';
@@ -50,6 +51,8 @@ import {operationPreview} from './operation-preview.mjs';
 import {createPHPAPI} from './php-api.mjs';
 import {runtimeCompose,extraAppRoutes} from './runtimes.mjs';
 import http from 'node:http';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 import { createAppEnv } from './app-env.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -61,6 +64,7 @@ import { createDatabaseAPI } from './database-api.mjs';
 import { createMetricsCollector } from './metrics.mjs';
 import { createAutomationAPI } from './automation-api.mjs';
 import { slots, databaseEnabled, databaseEngineForService, panelAccessFromEnv, parseEnv, fromEnv, databasePortsFromEnv, validateConfig, patchEnv, atomicWrite, checkPaths } from './core.mjs';
+import {desktopEnvironment,resolveDesktopDirectory,normalizeDesktopDirectories} from './desktop-paths.mjs';
 
 const runFile = (command, args, options) => new Promise((resolve, reject) => {
   const { input, ...execOptions } = options;
@@ -207,7 +211,7 @@ export function createPanel({ root = process.env.PANEL_WORKSPACE_DIRECTORY || pr
   appShells=createAppShells({root,loadConfig,snapshot:()=>snapshot({includeUnconfigured:true}),docker,engine:terminalEngine,authorize:async id=>{if(panelMaintenance.isRunning())return false;const key=(await mcpKeys.list()).find(key=>key.id===id);return !!(key&&!key.revokedAt&&Date.parse(key.expiresAt)>Date.now()&&key.scopes.includes('execute')&&key.actions.includes('terminal.container'));},canOpen:()=>!panelMaintenance.isRunning()&&!terminalBusy&&!hostTerminalBusy&&operation?.state!=='running',audit:event=>mcpKeys.audit(event),onBusy:value=>{appTerminalBusy=value;}});
   let monitor;
   const incidentWebhooks=createIncidentWebhooks({root,readEnv,events:()=>monitor.events(),audit:event=>panelUsers.audit(event),...webhookOptions});
-  const integration=createIntegration({root,panelUpdates,panelMaintenance,keys:mcpKeys,snapshot:()=>snapshot({includeUnconfigured:true}),automation,compose,serviceLogs,loadConfig,getOperation:()=>operation,clean,websockets,startOperation,docker,panelUsers,topology,certificates,hostInfo,collectMetrics,composeConfig,healthProbe,readIncidents:()=>monitor.read(),applicationRunner:executor,appDirectories,databases,databaseConnections,incidentWebhooks,sqlConsole,authorizeSQL:async id=>{const key=(await mcpKeys.list()).find(row=>row.id===id);return !!(key&&!key.revokedAt&&Date.parse(key.expiresAt)>Date.now()&&key.scopes.includes('execute')&&key.actions.includes('database.sql.execute'));},canExecuteSQL:()=>!panelMaintenance.isRunning()&&operation?.state!=='running'});
+  const integration=createIntegration({root,readEnvironment:async()=>({...await assistantContext(root),serverInstanceId:instanceId}),panelUpdates,panelMaintenance,keys:mcpKeys,snapshot:()=>snapshot({includeUnconfigured:true}),automation,compose,serviceLogs,loadConfig,getOperation:()=>operation,clean,websockets,startOperation,docker,panelUsers,topology,certificates,hostInfo,collectMetrics,composeConfig,healthProbe,readIncidents:()=>monitor.read(),applicationRunner:executor,appDirectories,databases,databaseConnections,incidentWebhooks,sqlConsole,authorizeSQL:async id=>{const key=(await mcpKeys.list()).find(row=>row.id===id);return !!(key&&!key.revokedAt&&Date.parse(key.expiresAt)>Date.now()&&key.scopes.includes('execute')&&key.actions.includes('database.sql.execute'));},canExecuteSQL:()=>!panelMaintenance.isRunning()&&operation?.state!=='running'});
   const cli=createCLIIntegration({root,integration,loadConfig,audit:event=>mcpKeys.audit(event),version:panelVersion,hostShells,getService:async name=>(await snapshot({includeUnconfigured:true})).services.find(service=>service.name===name)});
   monitor=createIncidentMonitor({root,collect:()=>integration.health({fresh:true}),audit:event=>panelUsers.audit(event),...monitorOptions});
   const dockerEvents=createDockerEvents({scope:async()=>({project:(await composeConfig()).name}),cursor:()=>monitor.dockerCursor(),onEvent:event=>monitor.serviceEvent(event),onStatus:value=>monitor.eventSource(value),enabled:executor===runFile,...dockerEventsOptions});
@@ -305,7 +309,7 @@ export function createPanel({ root = process.env.PANEL_WORKSPACE_DIRECTORY || pr
           const result=await phpAPI.handle(url.pathname,req.method,req.method==='GET'?{}:await body(req));
           return send(res,result?.status||404,result?.body||{error:'Operação PHP desconhecida.'});
         }
-        if(url.pathname==='/api/operation-preview'&&req.method==='POST'){const payload=await body(req);if(typeof payload.route!=='string'||!payload.route.startsWith('/'))return send(res,400,{error:'Operação inválida.'});const keyPermissionsPreview=payload.route.match(/^\/mcp\/keys\/([a-f0-9]{16})\/permissions$/);if(keyPermissionsPreview)return send(res,200,await mcpKeys.previewPermissions(keyPermissionsPreview[1],payload.data||{}));if(/^\/proxy-hosts\/(save|toggle|remove|apply)$/.test(payload.route))return send(res,200,await proxyHosts.confirmation(payload.route.split('/')[2],payload.data||{}));if(['/proxy-network/apply','/proxy-network/rollback'].includes(payload.route))return send(res,200,await proxyNetwork.confirmation(payload.data||{},payload.route.endsWith('/rollback')));if(payload.route==='/panel-maintenance/start-services')return send(res,200,panelMaintenance.confirmation('services'));if(payload.route==='/panel-maintenance/rebuild')return send(res,200,panelMaintenance.confirmation());const mercurePlan=payload.route.match(/^\/mercure\/(main|app[0-9]+)\/apply$/);if(mercurePlan)return send(res,200,await mercure.confirmation(mercurePlan[1],payload.data||{}));if(payload.route.startsWith('/plugins/'))return send(res,200,await plugins.confirmation(payload.route,payload.data||{}));return send(res,200,await operationPreview({root,route:payload.route,data:payload.data||{},config:(await loadConfig()).config,compose}));}
+        if(url.pathname==='/api/operation-preview'&&req.method==='POST'){const payload=await body(req);if(typeof payload.route!=='string'||!payload.route.startsWith('/'))return send(res,400,{error:'Operação inválida.'});const auditPreview=payload.route.match(/^\/mcp\/audit\/(settings|clear)$/);if(auditPreview)return send(res,200,await mcpKeys.auditPreview(auditPreview[1],payload.data||{}));const keyPermissionsPreview=payload.route.match(/^\/mcp\/keys\/([a-f0-9]{16})\/permissions$/);if(keyPermissionsPreview)return send(res,200,await mcpKeys.previewPermissions(keyPermissionsPreview[1],payload.data||{}));if(/^\/proxy-hosts\/(save|toggle|remove|apply)$/.test(payload.route))return send(res,200,await proxyHosts.confirmation(payload.route.split('/')[2],payload.data||{}));if(['/proxy-network/apply','/proxy-network/rollback'].includes(payload.route))return send(res,200,await proxyNetwork.confirmation(payload.data||{},payload.route.endsWith('/rollback')));if(payload.route==='/panel-maintenance/start-services')return send(res,200,panelMaintenance.confirmation('services'));if(payload.route==='/panel-maintenance/rebuild')return send(res,200,panelMaintenance.confirmation());const mercurePlan=payload.route.match(/^\/mercure\/(main|app[0-9]+)\/apply$/);if(mercurePlan)return send(res,200,await mercure.confirmation(mercurePlan[1],payload.data||{}));if(payload.route.startsWith('/plugins/'))return send(res,200,await plugins.confirmation(payload.route,payload.data||{}));return send(res,200,await operationPreview({root,route:payload.route,data:payload.data||{},config:(await loadConfig()).config,compose}));}
         if(url.pathname==='/api/security/password'&&req.method==='POST'){
           if(principal.id!=='bootstrap')return send(res,403,{error:'Entre com a conta administradora do .env para trocar sua senha.'});
           const data=await body(req);const check=await loginProtection.attempt(req,async()=>{if(!await panelPassword.verify(data.currentPassword))return null;await panelPassword.change(data,actor);for(const [id,entry]of sessions)if(entry.userId==='bootstrap'){sessions.delete(id);await terminals.closeOwner(id);}return principal;});
@@ -405,8 +409,15 @@ export function createPanel({ root = process.env.PANEL_WORKSPACE_DIRECTORY || pr
         if(url.pathname==='/api/mcp/keys'&&req.method==='POST')return send(res,201,await mcpKeys.create(await body(req),actor));
         const keyPermissions=url.pathname.match(/^\/api\/mcp\/keys\/([a-f0-9]{16})\/permissions$/);if(keyPermissions&&req.method==='POST')return send(res,200,await mcpKeys.updatePermissions(keyPermissions[1],await body(req),actor));
         const revokeKey=url.pathname.match(/^\/api\/mcp\/keys\/([a-f0-9]{16})\/revoke$/);if(revokeKey&&req.method==='POST')return send(res,200,await mcpKeys.revoke(revokeKey[1],actor));
-        const mcpDocument=url.pathname.match(/^\/api\/mcp\/documents\/(skill|reference|technical|plugin)$/);if(mcpDocument&&req.method==='GET'){const files={skill:'.github/skills/jubart-mcp/SKILL.md',reference:'.github/skills/jubart-mcp/references/api.md',technical:'docs/MCP.md',plugin:'.github/skills/jubart-mcp-plugin/SKILL.md'};const text=await fs.readFile(path.join(root,files[mcpDocument[1]]),'utf8');res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8','Cache-Control':'no-store','Content-Disposition':'inline; filename="'+(['skill','plugin'].includes(mcpDocument[1])?'SKILL.md':mcpDocument[1]+'.md')+'"'});return res.end(text);}
-        if(url.pathname==='/api/mcp/audit'&&req.method==='GET')return send(res,200,{events:await mcpKeys.auditList()});
+        const mcpDocument=url.pathname.match(/^\/api\/mcp\/documents\/(skill|reference|technical|plugin|cli)$/);if(mcpDocument&&req.method==='GET'){const files={skill:'.github/skills/jubart-mcp/SKILL.md',reference:'.github/skills/jubart-mcp/references/api.md',technical:'docs/MCP.md',plugin:'.github/skills/jubart-mcp-plugin/SKILL.md',cli:'.github/skills/jubart-cli/SKILL.md'};const text=await fs.readFile(path.join(root,files[mcpDocument[1]]),'utf8');res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8','Cache-Control':'no-store','Content-Disposition':'inline; filename="'+(['skill','plugin'].includes(mcpDocument[1])?'SKILL.md':mcpDocument[1]+'.md')+'"'});return res.end(text);}
+        if(url.pathname==='/api/mcp/audit'&&req.method==='GET')return send(res,200,await mcpKeys.auditRead());
+        if(url.pathname==='/api/mcp/audit/settings'&&req.method==='POST')return send(res,200,await mcpKeys.auditConfigure(await body(req),actor));
+        if(url.pathname==='/api/mcp/audit/clear'&&req.method==='POST')return send(res,200,await mcpKeys.auditClear(await body(req)));
+        if(url.pathname==='/api/mcp/audit/export'&&req.method==='GET'){
+          const exported=await mcpKeys.auditExport(url.searchParams.get('format')||'json');
+          try{res.writeHead(200,{'Content-Type':exported.contentType,'Content-Disposition':'attachment; filename="'+exported.filename+'"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});await pipeline(Readable.from(exported.stream),res);}
+          finally{await exported.close();}return;
+        }
         const emptyRoute=url.pathname.match(/^\/api\/apps\/(main|app[0-9]+)\/(empty-status|remove-empty)$/);
         if(emptyRoute){
           const [,id,action]=emptyRoute,current=await loadConfig();
@@ -459,6 +470,16 @@ export function createPanel({ root = process.env.PANEL_WORKSPACE_DIRECTORY || pr
           const result = await automation.handle(url.pathname, req.method, req.method === 'GET' ? {} : await body(req));
           return send(res, result.status, result.body);
         }
+        if(url.pathname==='/api/assistant-context'&&req.method==='GET')return send(res,200,{...await assistantContext(root),serverInstanceId:instanceId});
+        if(url.pathname==='/api/desktop/environment'&&req.method==='GET'){
+          const environment=await desktopEnvironment(root),env=parseEnv(await readEnv());
+          return send(res,200,{...environment,panelProjectsDirectory:env.PANEL_PROJECTS_DIRECTORY||null});
+        }
+        if(url.pathname==='/api/desktop/resolve-directory'&&req.method==='POST'){
+          const data=await body(req);
+          if(!data||Object.keys(data).some(key=>key!=='directory'))return send(res,400,{error:'Informe somente o diretório da aplicação.'});
+          return send(res,200,await resolveDesktopDirectory(root,data.directory));
+        }
         if (url.pathname === '/api/config' && req.method === 'GET') return send(res, 200, await loadConfig());
         if (url.pathname === '/api/status' && req.method === 'GET') return send(res, 200, await snapshot());
         if (url.pathname === '/api/metrics' && req.method === 'GET') return send(res, 200, await collectMetrics());
@@ -467,6 +488,7 @@ export function createPanel({ root = process.env.PANEL_WORKSPACE_DIRECTORY || pr
           if (operation?.state === 'running') return send(res, 409, { error: 'Aguarde a operação atual.' });
           const data = await body(req), current = await loadConfig();
           if (data.revision !== current.revision) return send(res, 409, { error: 'Configuração alterada em outra sessão. Atualize a página.' });
+          await normalizeDesktopDirectories(root,data.config,current.config);
           validateConfig(data.config);
           await assertProxyHostDomains(root,data.config);
           await atomicWrite(configFile, JSON.stringify(data.config, null, 2) + '\n');

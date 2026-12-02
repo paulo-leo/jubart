@@ -58,3 +58,5 @@ config/apps.server-staged.yaml
 # Identificação local do instalador desktop (sem entrar nas releases).
 /.desktop-install
 /.desktop-ready
+/.desktop-provider
+/.jubart-installation.json

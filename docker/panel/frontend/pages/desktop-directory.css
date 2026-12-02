@@ -1,0 +1,12 @@
+.desktop-directory-field{min-width:0}
+.desktop-directory-field>label{display:grid;gap:7px;position:relative}
+.desktop-directory-note{font-size:11px;line-height:1.5;margin:6px 0;color:var(--muted);overflow-wrap:anywhere}
+.desktop-directory-guide{font-size:12px;line-height:1.5;margin-top:8px;color:var(--muted);overflow-wrap:anywhere}
+.desktop-directory-guide p{margin:4px 0}
+.desktop-directory-guide>summary{cursor:pointer;color:var(--primary,#0a6cf5);font-weight:600;padding:7px 9px;border:1px solid var(--border,#d5deec);border-radius:7px}
+.desktop-directory-instructions{padding:8px 2px}
+.desktop-directory-instructions section{margin-top:12px;padding-top:10px;border-top:1px solid var(--border,#d5deec)}
+.desktop-directory-instructions section>strong{color:var(--text)}
+.desktop-directory-current{padding:8px;border-left:2px solid var(--primary,#0a6cf5)}
+.desktop-directory-command{display:block;padding:8px 0}
+.desktop-directory-guide code{font-size:inherit;white-space:normal;overflow-wrap:anywhere}

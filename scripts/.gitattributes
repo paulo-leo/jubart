@@ -1,0 +1,2 @@
+# Shell scripts used by the desktop installer must retain LF on Windows.
+*.sh text eol=lf

@@ -2,6 +2,8 @@
 
 ## Modelo de acesso
 
+O MCP também oferece `jubart_environment` e `jubart_cli_guide` para identificar Linux/WSL/OrbStack, consultar a Skill da CLI e verificar se o terminal do cliente corresponde à instalação. Não presume localidade por localhost; a comparação usa as identidades da instalação e da execução atual. Veja os [comandos de gestão e o fluxo de verificação local](cli-management.md#skills-e-identificação-de-acesso-local).
+
 A integração oferece **MCP Streamable HTTP stateless** em `/mcp`, implementado com o SDK oficial, e endpoints HTTP simples para consulta e execução. Usa Bearer API keys provisionadas na guia **Conexão MCP**. Não é um provedor OAuth: configure o header Authorization no cliente. Use HTTPS na VPS. HTTP é adequado apenas ao desenvolvimento local/túnel protegido.
 
 Uma chave pode ter `read`, `execute` ou ambas. Execução exige também a ação específica na lista de permissões da chave. A chave é exibida apenas na criação; o servidor guarda SHA-256 de um segredo aleatório de 256 bits e metadados, nunca o token em texto. As chaves expiram entre 1 e 365 dias e podem ser revogadas. Revogar impede novas requisições e encerra as sessões de Bash na próxima verificação de permissão; outras operações já iniciadas não são canceladas. Para acrescentar ou remover permissões de uma chave ativa, use Conexão MCP → Chaves de API → Editar permissões. O token e a validade permanecem os mesmos; não é necessário gerar outra chave. Reconecte ou recarregue o cliente MCP para atualizar as ferramentas anunciadas.
@@ -289,7 +291,9 @@ Ferramentas não autorizadas não são anunciadas; os escopos e as ações tamb�
 
 ## Auditoria e limites de segurança
 
-Criação/revogação de chaves, edição de permissões com antes/depois, autenticação recusada, consultas, requisições MCP e solicitações/aceite/término/erro de execução são registrados em `.panel-state/mcp/audit.jsonl`. A interface mostra os 200 eventos recentes. Não são gravados tokens, senhas, conteúdo de logs ou argumentos de jobs. O arquivo gira a cada 10 MiB, mantendo até cinco arquivos anteriores. Exporte/arquive por outro meio se precisar de retenção maior. Não é um log externo à prova de adulteração por administradores do host.
+Com o armazenamento habilitado (padrão), criação/revogação de chaves, edição de permissões com antes/depois, autenticação recusada, consultas, requisições MCP e solicitações/aceite/término/erro de execução são registrados em `.panel-state/mcp/audit.jsonl`. A interface mostra até 200 eventos recentes, incluindo arquivos anteriores quando necessário. A tabela e as exportações incluem o nome cadastrado do token (keyName), além de keyId e do autor quando disponível. O nome é consultado no cadastro atual, inclusive para chaves revogadas e eventos antigos; se o cadastro não existir, o identificador é preservado. Não são gravados tokens, senhas, conteúdo de logs ou argumentos de jobs. O arquivo gira a cada 10 MiB, mantendo até cinco arquivos anteriores. Não é um log externo à prova de adulteração por administradores do host.
+
+Na aba **Auditoria**, o administrador pode exportar todo o histórico retido em JSON ou CSV, apagar os registros atuais e suas rotações, ou desativar o armazenamento de novos eventos MCP. A preferência persiste em `.panel-state/mcp/audit-settings.json`; desativar não apaga o histórico nem impede consultas, execuções, autenticação ou revogação. A exclusão é irreversível e novos eventos podem surgir se a gravação continuar ativa. Recibos de operações, chaves, permissões e demais auditorias do painel permanecem preservados. CSV protege células de texto contra fórmulas de planilha e inclui metadados adicionais na coluna details; JSON preserva os valores originais. Exportações usam um snapshot dos arquivos no início da solicitação e podem concluir mesmo após uma limpeza. Esses controles exigem sessão administrativa; alterações exigem CSRF e confirmação na interface. Chaves MCP não podem administrar ou apagar a auditoria.
 
 Consultas de inventário não aceitam SQL e as ações não aceitam linhas de shell. SQL pelas conexões salvas é uma capacidade própria sob execute + database.sql.execute. Bash usa ferramentas separadas: terminal.container nos apps ou terminal.host com agente local no host. Essas sessões podem executar programas, incluindo clientes de banco, com as credenciais e privilégios disponíveis no respectivo ambiente. A API não oferece edição livre de arquivos, gestão de chaves ou operações de outros projetos Docker. As ações específicas de gestão de aplicações pela CLI permitem pastas e comandos de runtime validados, arquivos gerados e reconstrução da aplicação, sob permissões próprias. Ela opera automações, WebSockets e containers dos serviços configurados com verbos fixos e escopo da instalação inteira; volumes permitem somente consulta. Classes de jobs podem executar o código que já existe na aplicação: conceder job.register/job.dispatch é uma permissão de execução da lógica da aplicação, não um sandbox do código PHP.
 
@@ -317,7 +321,10 @@ Estes endpoints exigem **cookie de sessão administrativa** e, nas alterações,
 | /api/mcp/connection-info | GET | Identificador Compose e transporte/caminho MCP para exportação; sem configuração Docker, endereços inferidos ou segredos |
 | /api/mcp/keys/{id}/permissions | POST | Editar scopes/actions com revision, preservando token e validade |
 | /api/mcp/keys/{id}/revoke | POST | Revogar chave; corpo vazio |
-| /api/mcp/audit | GET | Últimos 200 eventos |
+| /api/mcp/audit | GET | Até 200 eventos recentes, settings (enabled, updatedAt, updatedBy, revision) e limit |
+| /api/mcp/audit/export?format=json ou csv | GET | Download de todo o histórico retido, incluindo rotações |
+| /api/mcp/audit/settings | POST | Ativar/desativar gravação com enabled booleano e revision atual; edição concorrente retorna 409 |
+| /api/mcp/audit/clear | POST | Apagar somente o histórico MCP e suas rotações; corpo vazio {} |
 
 Exemplo de corpo de criação: `{"name":"VS Code diagnóstico","scopes":["read"],"actions":[],"expiresInDays":90}`. Não use essas rotas como alternativa aos escopos da integração.
 

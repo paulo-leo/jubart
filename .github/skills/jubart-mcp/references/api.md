@@ -1,5 +1,11 @@
 # Conexão MCP e API de integração
 
+## Contexto de ambiente e Skill local
+
+`jubart_environment`/`infra_read(resource="environment")` retorna installationId, serverInstanceId, hostBootIdFingerprint, workspace, provedor Linux/WSL/OrbStack e orientações de CLI. `context` inclui environment; a consulta nunca presume que o cliente é local. `jubart_cli_guide`/resource=cli-guide entrega a Skill de operação local. Todos exigem read. `jubart_cli_read` também aceita argv=["context","--json"] ou ["environment"].
+
+Se existir terminal local autorizado, salve o objeto de jubart_environment sem credenciais e rode `jubart context --verify-file ambiente-mcp.json --json`. O resultado localMatch compara installationId, serverInstanceId e hostBootIdFingerprint com o painel por loopback e com a identidade/boot Linux lidos no terminal. Todos devem corresponder; só uma resposta HTTP local pode ser um túnel. A identidade offline de `jubart context --json` não basta e localhost pode ser túnel. Sem terminal/identidade/painel local, a verificação fica indisponível. Gestão direta exige autorização local independente; não use `jubart manage` para contornar as permissões MCP. Veja o [catálogo e os limites da gestão local](https://github.com/paulo-leo/jubart/blob/main/docs/cli-management.md).
+
 ## Perfil portátil de conexão
 
 Ao criar uma chave no painel, os ícones **Baixar conexão JSON** e **Copiar código de conexão** exportam projeto, identificador Compose, nome da integração, endpoint HTTP/HTTPS `/mcp`, chave original e validade. O endereço precisa ser alcançável pelo cliente; um localhost de túnel não representa o endereço público da VPS. A exportação não altera portas, certificados ou permissões. A chave simples continua válida. Depois de fechar a exibição única, o servidor não pode recuperar o segredo para exportar novamente.
@@ -39,6 +45,8 @@ O padrão usa a branch `main`. `--ref v1.5.0` no Mac ou `-Ref v1.5.0` no Windows
 Após instalar, `jubart`, `jubart apps`, `jubart status`, `jubart exec main` e `jubart dir main` operam dentro do Linux dedicado. Os atalhos `jubart desktop status`, `start`, `stop` e `shell` consultam/iniciam/param/abrem esse ambiente **pelo launcher do computador**, não por `jubart_cli_read/execute` do MCP. `desktop stop` interrompe os serviços locais dessa máquina. O workspace fica em `/home/jubart/jubart`; prefira projetos, dependências e volumes no armazenamento Linux. O Docker dessa máquina é independente do Docker Desktop/engine integrado do OrbStack e das VPS.
 
 O MCP já conectado continua administrando apenas a instalação correspondente à conexão. Bash do host e métricas representam o Linux dedicado; o instalador não cria chaves, não concede `terminal.host` e não inicia automaticamente `jubart host-agent`. Para consultar a orientação atual, use `infra_read` com `{"resource":"guide"}`: `skill` contém as instruções e `reference` inclui esta seção, lidas do workspace do servidor a cada consulta. Uma instalação remota com arquivos antigos continua entregando o guia antigo até esses arquivos serem atualizados nela.
+
+Projetos podem continuar no computador: o cadastro e a CLI de versões que incluem a conversão resolvem `/Users/...` em `/mnt/mac/Users/...` no OrbStack e `C:\Users\...` em `/mnt/c/Users/...` no WSL. O cadastro guarda o caminho Linux; `dir` abre Bash Linux nessa mesma pasta compartilhada, não um shell nativo do computador. A pasta precisa estar montada e visível ao painel. Instalações antigas mantêm `PANEL_PROJECTS_DIRECTORY`; se ele não abranger o compartilhamento, oriente o ajuste e a recriação somente do painel conforme o [guia de pastas desktop](https://github.com/paulo-leo/jubart/blob/main/docs/desktop.md#pastas-do-computador-no-cadastro-de-aplicações), sem alterar aplicações ou copiar projetos como requisito. Em versões antigas, use o caminho Linux compartilhado diretamente; ler esta orientação não instala a conversão. Nunca envie um caminho do Mac/Windows a uma VPS Linux esperando que ela tenha esses arquivos.
 
 Para instalação efetiva, use execução autorizada no computador de destino; em uma conexão somente MCP, explique os comandos sem afirmar que criou a máquina. Não rode o script do Mac no shell Linux oferecido pelo MCP, não altere VPS para instalar no computador e não contorne conflitos removendo máquinas/volumes. Testes de contratos Windows/macOS e imagens Linux AMD64/ARM64 não comprovam o fluxo completo em WSL2/OrbStack reais. Veja requisitos, recuperação e aceitação no [guia desktop](https://github.com/paulo-leo/jubart/blob/main/docs/desktop.md).
 
@@ -254,7 +262,9 @@ Ferramentas não autorizadas não são anunciadas; os escopos e as ações tamb�
 
 ## Auditoria e limites de segurança
 
-Criação/revogação de chaves, edição de permissões com antes/depois, autenticação recusada, consultas, requisições MCP e solicitações/aceite/término/erro de execução são registrados em `.panel-state/mcp/audit.jsonl`. A interface mostra os 200 eventos recentes. Não são gravados tokens, senhas, conteúdo de logs ou argumentos de jobs. O arquivo gira a cada 10 MiB, mantendo até cinco arquivos anteriores. Exporte/arquive por outro meio se precisar de retenção maior. Não é um log externo à prova de adulteração por administradores do host.
+Com o armazenamento habilitado (padrão), criação/revogação de chaves, edição de permissões com antes/depois, autenticação recusada, consultas, requisições MCP e solicitações/aceite/término/erro de execução são registrados em `.panel-state/mcp/audit.jsonl`. A interface mostra até 200 eventos recentes, incluindo arquivos anteriores quando necessário. A tabela e as exportações incluem o nome cadastrado do token (keyName), além de keyId e do autor quando disponível. O nome é consultado no cadastro atual, inclusive para chaves revogadas e eventos antigos; se o cadastro não existir, o identificador é preservado. Não são gravados tokens, senhas, conteúdo de logs ou argumentos de jobs. O arquivo gira a cada 10 MiB, mantendo até cinco arquivos anteriores. Não é um log externo à prova de adulteração por administradores do host.
+
+Na aba **Auditoria**, o administrador pode exportar todo o histórico retido em JSON ou CSV, apagar os registros atuais e suas rotações, ou desativar o armazenamento de novos eventos MCP. A preferência persiste em `.panel-state/mcp/audit-settings.json`; desativar não apaga o histórico nem impede consultas, execuções, autenticação ou revogação. A exclusão é irreversível e novos eventos podem surgir se a gravação continuar ativa. Recibos de operações, chaves, permissões e demais auditorias do painel permanecem preservados. CSV protege células de texto contra fórmulas de planilha e inclui metadados adicionais na coluna details; JSON preserva os valores originais. Exportações usam um snapshot dos arquivos no início da solicitação e podem concluir mesmo após uma limpeza. Esses controles exigem sessão administrativa; alterações exigem CSRF e confirmação na interface. Chaves MCP não podem administrar ou apagar a auditoria.
 
 O inventário não aceita SQL nem comandos de shell. SQL por conexão salva exige database.sql.execute; Bash usa ferramentas e permissões próprias. A API não administra chaves ou operações de outros projetos Docker. Ela opera automações, WebSockets e containers dos serviços configurados com verbos fixos e escopo da instalação inteira; volumes permitem somente consulta. Classes de jobs podem executar o código que já existe na aplicação: conceder job.register/job.dispatch é uma permissão de execução da lógica da aplicação, não um sandbox do código PHP.
 
@@ -280,7 +290,10 @@ Estes endpoints exigem **cookie de sessão administrativa** e, nas alterações,
 | /api/mcp/keys | GET | Listar metadados das chaves e ações disponíveis |
 | /api/mcp/keys | POST | Criar chave com name, scopes, actions e expiresInDays; devolve key e token uma única vez |
 | /api/mcp/keys/{id}/revoke | POST | Revogar chave; corpo vazio |
-| /api/mcp/audit | GET | Últimos 200 eventos |
+| /api/mcp/audit | GET | Até 200 eventos recentes, settings (enabled, updatedAt, updatedBy, revision) e limit |
+| /api/mcp/audit/export?format=json ou csv | GET | Download de todo o histórico retido, incluindo rotações |
+| /api/mcp/audit/settings | POST | Ativar/desativar gravação com enabled booleano e revision atual; edição concorrente retorna 409 |
+| /api/mcp/audit/clear | POST | Apagar somente o histórico MCP e suas rotações; corpo vazio {} |
 
 Exemplo de corpo de criação: `{"name":"VS Code diagnóstico","scopes":["read"],"actions":[],"expiresInDays":90}`. Não use essas rotas como alternativa aos escopos da integração.
 

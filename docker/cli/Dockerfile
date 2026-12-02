@@ -10,7 +10,7 @@ WORKDIR /usr/local/lib/jubart/docker/panel
 COPY docker/panel/package.json docker/panel/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 COPY docker/panel/*.mjs ./
-COPY docker/panel/public/http-methods.js docker/panel/public/password-policy.js ./public/
+COPY docker/panel/public/http-methods.js docker/panel/public/password-policy.js docker/panel/public/desktop-paths.js ./public/
 COPY scripts/jubart*.py scripts/install-wizard.py scripts/cli-logo.json /usr/local/lib/jubart/scripts/
 ENV PYTHONDONTWRITEBYTECODE=1
 LABEL org.opencontainers.image.title="Jubart CLI" org.opencontainers.image.source="https://github.com/paulo-leo/jubart"

@@ -8,6 +8,26 @@ case "${1:-}" in
   --root) [ "$#" -ge 2 ] || { echo 'Informe a pasta da instalação após --root.' >&2; exit 1; }; JUBART_ROOT=$(CDPATH= cd -- "$2" && pwd -P) ;;
   --root=*) JUBART_ROOT=$(CDPATH= cd -- "${1#--root=}" && pwd -P) ;;
 esac
+jubart_desktop_recovery() {
+  printf '%s\n' '' 'Abra o ambiente com o usuário jubart:' \
+    '  Windows (PowerShell ou Git Bash):' '    wsl -d JubartDev -u jubart' \
+    '  macOS (terminal do Mac):' '    orb -m jubart-dev -u jubart' \
+    'Depois de entrar no Linux, execute:' '    whoami' '    jubart version' '    jubart' \
+    'whoami deve mostrar jubart. Se a conta não existir, confira a instalação desktop:' \
+    '  https://github.com/paulo-leo/jubart/blob/main/docs/desktop.md' >&2
+}
+# WSL/OrbStack shells can start as root. The container runtime intentionally
+# drops DAC_OVERRIDE, so root there cannot read the desktop user's private
+# checkout. Dispatch only the dedicated, marked installation as its owner.
+if [ "$JUBART_SOURCE" = /home/jubart/jubart ] && [ "$JUBART_ROOT" = "$JUBART_SOURCE" ] && [ "$(id -u)" = 0 ] && [ -f /etc/jubart-desktop ]; then
+  case "$(cat /etc/jubart-desktop)" in
+    jubart-desktop-v1:wsl|jubart-desktop-v1:orbstack)
+      command -v runuser >/dev/null 2>&1 && id jubart >/dev/null 2>&1 || { echo 'Use o usuário jubart da instalação desktop. O utilitário runuser ou a conta jubart não está disponível.' >&2; jubart_desktop_recovery; exit 1; }
+      [ "$(stat -c %u "$JUBART_ROOT")" = "$(id -u jubart)" ] || { echo 'O proprietário da instalação desktop não é o usuário jubart. Confira a instalação; os arquivos foram preservados.' >&2; printf '%s\n' 'Para conferir, execute no Linux:' '    id jubart' '    ls -ld /home/jubart/jubart' >&2; jubart_desktop_recovery; exit 1; }
+      exec runuser -u jubart -- env DOCKER_HOST=unix:///var/run/docker.sock DOCKER_CONTEXT=default "$JUBART_COMMAND" "$@"
+      ;;
+  esac
+fi
 # The host agent must remain outside the runtime container.
 case "${1:-}" in
   host-agent) shift; if [ "${1:-}" = --install ] && [ "$#" -eq 1 ]; then exec bash "$JUBART_SOURCE/scripts/install-host-agent.sh" "$JUBART_ROOT"; fi; [ "$#" -eq 0 ] || { echo 'Use jubart host-agent na instalação desejada.' >&2; exit 1; }; exec bash "$JUBART_SOURCE/scripts/host-agent.sh" "$JUBART_ROOT" ;;

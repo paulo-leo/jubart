@@ -42,6 +42,57 @@ class JubartTest(unittest.TestCase):
         self.assertIn('ssh -N -L 9090:127.0.0.1:9090 -p 2222 ubuntu@203.0.113.10', out)
         self.assertIn('NO SEU COMPUTADOR', out)
 
+    def test_installation_permission_and_missing_files_have_actionable_errors(self):
+        original = Path.read_text
+        def denied(file, *args, **kwargs):
+            if file == self.root / 'docker/panel/package.json':
+                raise PermissionError('sensitive-error-detail')
+            return original(file, *args, **kwargs)
+        with patch.object(Path, 'read_text', denied):
+            code, out, error = self.run_cli(['version'])
+        self.assertEqual(code, 1)
+        self.assertIn('usuário proprietário', error)
+        self.assertNotIn('sensitive-error-detail', error)
+        with patch.object(Path, 'resolve', side_effect=PermissionError('sensitive-parent-detail')):
+            code, out, error = self.run_cli(['version'])
+        self.assertEqual(code, 1)
+        self.assertIn('usuário proprietário', error)
+        self.assertNotIn('sensitive-parent-detail', error)
+        (self.root / 'docker/panel/package.json').unlink()
+        code, out, error = self.run_cli(['version'])
+        self.assertEqual(code, 1)
+        self.assertIn('pasta do Jubart, não a pasta da aplicação', error)
+
+    def test_desktop_permission_error_prints_copyable_recovery_without_executing_it(self):
+        for uid in [0, 1000]:
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err), \
+                 patch.object(Path, 'read_text', side_effect=PermissionError('private-error-detail')), \
+                 patch.object(cli.os, 'geteuid', return_value=uid), \
+                 patch.object(cli.subprocess, 'run') as execute:
+                code = cli.main(['--root', '/home/jubart/jubart', 'version'])
+            self.assertEqual(code, 1)
+            text = err.getvalue()
+            self.assertIn('\n    wsl -d JubartDev -u jubart\n', text)
+            self.assertIn('\n    orb -m jubart-dev -u jubart\n', text)
+            self.assertIn('\n    whoami\n    jubart version\n    jubart\n', text)
+            self.assertEqual('runuser -u jubart -- /usr/local/bin/jubart\n' in text, uid == 0)
+            self.assertNotIn('private-error-detail', text)
+            execute.assert_not_called()
+
+    def test_desktop_missing_file_prints_diagnostic_commands(self):
+        for error in [FileNotFoundError('private-file-detail'), OSError('private-file-detail')]:
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err), \
+                 patch.object(Path, 'read_text', side_effect=error), \
+                 patch.object(cli.subprocess, 'run') as execute:
+                code = cli.main(['--root', '/home/jubart/jubart', 'version'])
+            self.assertEqual(code, 1)
+            self.assertIn('command -v jubart', err.getvalue())
+            self.assertIn('readlink -f /usr/local/bin/jubart', err.getvalue())
+            self.assertNotIn('private-file-detail', err.getvalue())
+            execute.assert_not_called()
+
     def test_commands_and_options_are_english_with_portuguese_help(self):
         parser = cli.parser()
         code, output, error = self.run_cli(['help'])
@@ -299,11 +350,13 @@ esac
 
     def test_app_management_uses_panel_node_when_host_node_is_unavailable(self):
         result = subprocess.CompletedProcess([], 0, '{"id":"app4"}', '')
-        with patch.object(cli.shutil, 'which', return_value=None), patch.object(cli.subprocess, 'run', return_value=result) as run:
+        identity = 'a'*64
+        listed = subprocess.CompletedProcess([], 0, identity+'\n', '')
+        with patch.object(cli.shutil, 'which', return_value=None), patch.object(cli.subprocess, 'run', side_effect=[listed,result]) as run:
             response = cli.app_request(self.root, {'PANEL_WORKSPACE_DIRECTORY': '/srv/jubart'},
                                        {'action': 'create', 'changes': {}})
         self.assertEqual(response['id'], 'app4')
-        self.assertEqual(run.call_args.args[0], ['docker', 'compose', 'exec', '-T', 'panel', 'node', '/srv/jubart/docker/panel/apps-cli.mjs'])
+        self.assertEqual(run.call_args.args[0], ['docker', 'exec', '-i', identity, 'node', '/opt/panel/apps-cli.mjs'])
         self.assertEqual(json.loads(run.call_args.kwargs['input'])['root'], '/srv/jubart')
 
     def test_site_main_checks_local_published_port_and_host_without_exposing_response(self):
@@ -354,7 +407,7 @@ esac
         attributes = [1, 2, 3]
         with redirect_stdout(output), patch.object(cli.sys, 'stdin', source), \
              patch.dict(os.environ, {'TERM': 'xterm-256color'}, clear=True), \
-             patch.object(cli.shutil, 'get_terminal_size', return_value=os.terminal_size((120, 50))), \
+             patch.object(cli.shutil, 'get_terminal_size', return_value=os.terminal_size((120, 70))), \
              patch.object(cli.termios, 'tcgetattr', return_value=attributes), patch.object(cli.tty, 'setcbreak'), \
              patch.object(cli.termios, 'tcsetattr') as restore, \
              patch.object(cli.select, 'select', side_effect=[*[([], [], [])] * 17, ([7], [], [])]), \
@@ -373,7 +426,7 @@ esac
         output.isatty = lambda: True
         source = Mock()
         source.fileno.return_value = 7
-        size = [os.terminal_size((120, 50))]
+        size = [os.terminal_size((120, 70))]
         count = [0]
         def ready(*args):
             count[0] += 1
@@ -389,6 +442,21 @@ esac
             welcome = cli.print_welcome('1.0.0', interactive=True)
             self.assertEqual(cli.read_console_line([], '1.0.0', welcome), 'version')
         self.assertEqual(output.getvalue().count(f'\x1b[{len(welcome)}F'), 1)
+        restore.assert_called_once()
+
+    def test_prompt_small_terminal_without_animation_handles_empty_wakeup(self):
+        output = io.StringIO()
+        output.isatty = lambda: True
+        source = Mock();source.fileno.return_value = 7
+        with redirect_stdout(output), patch.object(cli.sys, 'stdin', source), \
+             patch.dict(os.environ, {'TERM': 'xterm-256color'}, clear=True), \
+             patch.object(cli.shutil, 'get_terminal_size', return_value=os.terminal_size((80, 24))), \
+             patch.object(cli.termios, 'tcgetattr', return_value=[]), patch.object(cli.tty, 'setcbreak'), \
+             patch.object(cli.termios, 'tcsetattr') as restore, \
+             patch.object(cli.select, 'select', side_effect=[([], [], []), ([7], [], [])]), \
+             patch.object(cli.os, 'read', return_value=b'apps\r'):
+            welcome = cli.print_welcome('1.0.0', interactive=True)
+            self.assertEqual(cli.read_console_line([], '1.0.0', welcome), 'apps')
         restore.assert_called_once()
 
     def test_prompt_handles_history_editing_utf8_and_bracketed_paste(self):
@@ -902,6 +970,7 @@ esac
         (self.root / 'config').mkdir()
         (self.root / 'config/cli-image').write_text('test/jubart:cli-test\n')
         shutil.copy(SOURCE / 'scripts/jubart.py', self.root / 'scripts')
+        shutil.copy(SOURCE / 'scripts/jubart_management.py', self.root / 'scripts')
         shutil.copy(SOURCE / 'scripts/jubart_metrics.py', self.root / 'scripts')
         shutil.copy(SOURCE / 'scripts/jubart_automation.py', self.root / 'scripts')
         shutil.copy(SOURCE / 'scripts/jubart_databases.py', self.root / 'scripts')

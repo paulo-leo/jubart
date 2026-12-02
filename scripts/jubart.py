@@ -22,6 +22,7 @@ import tempfile
 import termios
 import tty
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import jubart_management
 import jubart_metrics
 import jubart_automation
 import jubart_databases
@@ -48,6 +49,31 @@ def read_env(root):
 
 def safe(value):
     return re.sub(r'[\x00-\x1f\x7f-\x9f]', '', str(value))
+
+def print_desktop_recovery(root, error):
+    if root != Path('/home/jubart/jubart') or not isinstance(error, OSError):
+        return
+    lines = ['', '  Como tentar novamente:']
+    if isinstance(error, PermissionError) and os.geteuid() == 0:
+        lines += ['  Na sessão Linux atual, aberta como root, execute:',
+                  '    runuser -u jubart -- /usr/local/bin/jubart version',
+                  '    runuser -u jubart -- /usr/local/bin/jubart']
+    lines += ['  Ou abra o ambiente como jubart pelo terminal do computador:',
+              '  Windows (PowerShell ou Git Bash):',
+              '    wsl -d JubartDev -u jubart',
+              '  macOS (terminal do Mac):',
+              '    orb -m jubart-dev -u jubart',
+              '  Depois de entrar no Linux, confira e abra a CLI:',
+              '    whoami',
+              '    jubart version',
+              '    jubart',
+              '  whoami deve mostrar jubart. Use o comando jubart em minúsculas.']
+    if not isinstance(error, PermissionError):
+        lines += ['  Se a falha persistir, confira o atalho e a instalação:',
+                  '    command -v jubart',
+                  '    readlink -f /usr/local/bin/jubart',
+                  '    ls -ld /home/jubart/jubart /home/jubart/jubart/docker/panel/package.json']
+    print('\n'.join(lines), file=sys.stderr)
 
 def compose(root, args, timeout=30, input=None):
     try:
@@ -277,6 +303,9 @@ def quick_command_lines(interactive=False):
         ('jubart databases', 'Listar bancos MariaDB e PostgreSQL'),
         ('jubart database help', 'Consultar usuários, permissões e como acessar os bancos'),
         ('jubart app help', 'Ver comandos e flags para criar, atualizar e remover apps'),
+        ('jubart manage help', 'Ver o catálogo de gestão administrativa do painel'),
+        ('jubart context --json', 'Identificar instalação, WSL/OrbStack e contexto para IA'),
+        ('jubart skill show cli', 'Consultar a Skill de operação local para assistentes'),
         ('jubart exec APP', 'Abrir o shell no container pelo ID ou nome do app'),
         ('jubart dir APP', 'Abrir Bash na pasta do app no host pelo ID ou nome'),
         ('jubart health', 'Verificar a saúde dos serviços e pendências'),
@@ -419,6 +448,8 @@ def read_console_line(history, version, welcome=None, prompt_text=None):
                 if terminal.size() != size:
                     animate = False
                     redraw()
+                    continue
+                if not animate:
                     continue
                 frame = (frame + 1) % len(logo['frames'])
                 lines = welcome_lines(version, frame, logo, interactive=True)
@@ -844,13 +875,25 @@ def update_env(root, key, value, before):
 
 def app_request(root, env, request, mode='plan', revision=None):
     node = shutil.which('node')
-    if node:
+    private_state = root / '.panel-state'
+    use_panel = not node or (private_state.exists() and not os.access(private_state, os.R_OK | os.X_OK))
+    if not use_panel:
         command = [node, str(Path(__file__).resolve().parent.parent / 'docker/panel/apps-cli.mjs')]
         execution_root = str(root)
     else:
-        workspace = env.get('PANEL_WORKSPACE_DIRECTORY', str(root))
-        command = ['docker', 'compose', 'exec', '-T', 'panel', 'node', str(Path(workspace) / 'docker/panel/apps-cli.mjs')]
-        execution_root = workspace
+        # Escolhe o backend antes da operação: nunca repete uma aplicação que
+        # possa ter sido parcialmente executada após um erro de permissão.
+        try:
+            listed = subprocess.run(['docker', 'ps', '-q', '--filter', 'label=com.docker.compose.service=panel',
+                                     '--filter', 'label=com.docker.compose.project.working_dir=' + str(root)],
+                                    capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            raise ValueError('Não foi possível identificar o painel desta instalação.') from None
+        identities = listed.stdout.split() if listed.returncode == 0 else []
+        if len(identities) != 1 or not re.fullmatch(r'[a-f0-9]{12,64}', identities[0]):
+            raise ValueError('A gestão dos cadastros protegidos exige um único painel desta instalação em execução.')
+        command = ['docker', 'exec', '-i', identities[0], 'node', '/opt/panel/apps-cli.mjs']
+        execution_root = env.get('PANEL_WORKSPACE_DIRECTORY', str(root))
     payload = {'root': execution_root, 'request': request, 'mode': mode, 'revision': revision}
     try:
         result = subprocess.run(command, input=json.dumps(payload), cwd=root, text=True, capture_output=True,
@@ -1168,6 +1211,7 @@ def parser():
     cli.add_argument('--root', type=Path, default=ROOT, help='raiz de outra instalação Jubart')
     cli.add_argument('--version', action='store_true', help='mostrar versão e sair')
     commands = cli.add_subparsers(dest='command', title='Comandos disponíveis')
+    jubart_management.configure_parser(commands)
     commands.add_parser('help', help='listar comandos e opções')
     commands.add_parser('version', help='mostrar versão instalada')
     panel = commands.add_parser('panel', help='mostrar HTTP/HTTPS, porta e comando de túnel SSH')
@@ -1271,7 +1315,7 @@ def parser():
             for flag, help_text in [
                 ('name', 'nome exibido no painel'),
                 ('domain', 'hostname/IP, sem protocolo ou porta'),
-                ('directory', 'pasta do projeto no host; relativa à instalação ou absoluta'),
+                ('directory', 'pasta do projeto no host; Linux ou Windows/macOS compartilhado no WSL/OrbStack'),
                 ('document-root', 'pasta pública PHP no container; padrão /var/www/html/public'),
                 ('start-command', 'comando de início Node.js; padrão npm start'),
                 ('working-directory', 'pasta de trabalho no container; padrão /var/www/html'),
@@ -1315,9 +1359,13 @@ def main(argv=None):
     start = 2 if raw[:1] == ['--root'] else 1 if raw and raw[0].startswith('--root=') else 0
     compose_arguments = raw[start+1:] if raw[start:start+1] == ['compose'] else None
     args = cli.parse_args(raw[:start+1] if compose_arguments is not None else raw)
-    root = args.root.expanduser().resolve()
+    root = args.root
     try:
+        root = root.expanduser().resolve()
         version = json.loads((root / 'docker/panel/package.json').read_text())['version']
+        if args.command in ('context','environment','skill','manage'):
+            local_env = read_env(root)[1] if (root / '.env').exists() else {}
+            return jubart_management.run(root,local_env,args,lambda message: confirm(message,token='yes'))
         if args.command == 'compose':
             def execute_compose():
                 return subprocess.run(['docker', 'compose', *compose_arguments], cwd=root).returncode
@@ -1456,7 +1504,16 @@ def main(argv=None):
         return 0
     except (ValueError, OSError, KeyError) as error:
         # OSError paths/errors can contain local details; never print Docker stderr or full .env.
-        print('\n  ' + styled(symbol('❌', '!') + ' Erro: ', 'red', sys.stderr) + (str(error) if isinstance(error, ValueError) else 'Não foi possível ler ou salvar os arquivos da instalação.'), file=sys.stderr)
+        if isinstance(error, ValueError):
+            message = str(error)
+        elif isinstance(error, PermissionError):
+            message = 'Sem permissão para acessar os arquivos necessários. Execute jubart com o usuário proprietário da instalação.'
+        elif isinstance(error, (FileNotFoundError, NotADirectoryError)):
+            message = 'Um arquivo ou diretório necessário não foi encontrado. Confira a instalação e o caminho informado em --root; use a pasta do Jubart, não a pasta da aplicação.'
+        else:
+            message = 'Não foi possível ler ou salvar os arquivos da instalação.'
+        print('\n  ' + styled(symbol('❌', '!') + ' Erro: ', 'red', sys.stderr) + message, file=sys.stderr)
+        print_desktop_recovery(root, error)
         return 1
 
 if __name__ == '__main__':

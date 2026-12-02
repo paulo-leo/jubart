@@ -1,0 +1,2 @@
+# Desktop shell launchers must retain LF on Windows.
+*.sh text eol=lf

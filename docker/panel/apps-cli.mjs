@@ -9,6 +9,7 @@ import {promisify} from 'node:util';
 import {fromEnv,parseEnv,validateConfig,patchEnv,checkPaths,atomicWrite,slots} from './core.mjs';
 import {runtimeCompose,extraAppRoutes} from './runtimes.mjs';
 import {websocketFromEnv} from './websocket-config.mjs';
+import {resolveDesktopDirectory} from './desktop-paths.mjs';
 
 const execute=promisify(execFile);
 const fail=message=>{throw new Error(message);};
@@ -22,6 +23,7 @@ export async function planApp(root,request){
  if(!['create','update','remove','apply'].includes(request.action))fail('Operação de aplicação inválida.');
  if(!request.changes||typeof request.changes!=='object'||Array.isArray(request.changes)||Object.keys(request.changes).some(key=>!fields.includes(key)))fail('Opções de aplicação inválidas.');
  if(['remove','apply'].includes(request.action)&&Object.keys(request.changes).length)fail('Esta operação não aceita alterações de campos.');
+ if(Object.hasOwn(request.changes,'directory'))request={...request,changes:{...request.changes,directory:(await resolveDesktopDirectory(root,request.changes.directory)).directory}};
  const names=['.env','config/apps.json','config/apps.compose.yaml','docker/traefik/extra-apps.yml','config/automation.json'];
  const contents=await Promise.all(names.map(name=>read(path.join(root,name))));
  if(contents[0]===null)fail('Instalação não preparada. Execute ./install.sh.');

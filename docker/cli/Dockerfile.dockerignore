@@ -10,6 +10,7 @@
 !docker/panel/public/
 !docker/panel/public/http-methods.js
 !docker/panel/public/password-policy.js
+!docker/panel/public/desktop-paths.js
 !scripts/
 !scripts/jubart*.py
 !scripts/install-wizard.py
