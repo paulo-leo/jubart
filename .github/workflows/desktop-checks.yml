@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,4 +28,11 @@ jobs:
           persist-credentials: false
       - name: Validar sintaxe e contratos do WSL sem criar distros
         shell: powershell
-        run: .\scripts\desktop\test-windows.ps1
+        run: |
+          try {
+            .\scripts\desktop\test-windows.ps1
+          } catch {
+            $message = $_.Exception.Message.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host ('::error title=Falha no contrato desktop Windows::' + $message)
+            throw
+          }
